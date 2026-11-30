@@ -293,6 +293,60 @@ test('ajustes de bandeja: no hace nada si la bandeja no es de AstraCalls o en ot
   otherTab.window.close();
 });
 
+test('ajustes de bandeja sin conectar: tarjeta "Conectar este número" que abre el modal con esa bandeja', async () => {
+  const dom = boot('https://crm.example.com/app/accounts/7/settings/inboxes/14/configuration', SETTINGS_PAGE(), COOKIE);
+  const calls = mockApi(dom, {
+    'GET /inbox/settings': () => [404, { error: 'Esta bandeja no está conectada', code: 'not_managed' }],
+    'GET /inbox/available': () => [200, { inboxes: [{ id: 9, name: 'Otra' }, { id: 14, name: 'Erika', otherProvider: true }] }],
+    'GET /inbox/recoverable': () => [200, { numbers: [{ sessionId: 'old1', name: 'Viejo', phone: '5215500000000', purgeAt: Date.now() + 3600000 }] }],
+    'POST /provision': () => [500, { error: 'x' }],
+  });
+  const d = dom.window.document;
+  d.body.appendChild(d.createElement('i'));
+  await tick(200);
+  const card = d.querySelector('[data-astra-inbox="7/14"][data-astra-connect]');
+  assert.ok(card, 'tarjeta de conexión insertada');
+  assert.equal(d.getElementById('cfgtab').lastElementChild, card);
+  assert.match(card.textContent, /Sin conectar/);
+  assert.match(card.textContent, /Se mantiene:/);
+  assert.match(card.textContent, /Cambia:/);
+  assert.match(card.textContent, /historial de conversaciones/);
+  assert.match(card.querySelector('.astra-alert').textContent, /otro proveedor/);
+  assert.equal(card.querySelectorAll('input').length, 0, 'no hay opciones hasta conectar');
+
+  [...card.querySelectorAll('button')].find((b) => b.textContent === 'Conectar este número').click();
+  await tick(80);
+  const md = d.querySelector('.astra-ov .astra-md');
+  assert.ok(md, 'abre el modal');
+  const sel = d.getElementById('astra-existing');
+  assert.equal(sel.value, '14', 'bandeja ya elegida');
+  assert.equal(sel.disabled, true, 'no se puede cambiar');
+  assert.equal(d.getElementById('astra-target-existing').closest('label').style.display, 'none', 'sin elegir nueva/existente');
+  assert.equal(d.getElementById('astra-recover').closest('div').parentNode.style.display, 'none', 'sin recuperar números');
+  assert.equal(md.querySelector('.astra-alert').style.display, '', 'aviso de otro proveedor');
+  [...md.querySelectorAll('button')].find((b) => b.textContent === 'Conectar').click();
+  await tick(80);
+  const b = calls.find((c) => c.key === 'POST /provision').body;
+  assert.equal(b.existingInboxId, 14);
+  assert.equal(b.importHistory, false);
+  assert.equal(b.recoverSessionId, undefined);
+  dom.window.close();
+});
+
+test('ajustes de bandeja sin conectar: nada si no es administrador o la bandeja no se puede conectar', async () => {
+  for (const available of [() => [403, { error: 'no', code: 'forbidden' }], () => [200, { inboxes: [{ id: 9, name: 'Otra' }] }]]) {
+    const dom = boot('https://crm.example.com/app/accounts/7/settings/inboxes/14/configuration', SETTINGS_PAGE(), COOKIE);
+    mockApi(dom, {
+      'GET /inbox/settings': () => [404, { error: 'no', code: 'not_managed' }],
+      'GET /inbox/available': available,
+    });
+    dom.window.document.body.appendChild(dom.window.document.createElement('i'));
+    await tick(150);
+    assert.equal(dom.window.document.querySelector('[data-astra-inbox]'), null);
+    dom.window.close();
+  }
+});
+
 test('el modal envía historial y espejo de API', async () => {
   const dom = boot('https://crm.example.com/app/accounts/7/settings/inboxes/new', PAGE, COOKIE);
   await tick();

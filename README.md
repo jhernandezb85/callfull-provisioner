@@ -146,6 +146,11 @@ solo las bandejas de **tipo API** de la cuenta que aún no están conectadas a A
 usaba otro conector de WhatsApp). Así se conservan el historial, los contactos, los agentes, las automatizaciones
 y los flujos que usan el ID de la bandeja.
 
+También se puede hacer desde la propia bandeja: en **Ajustes → Entradas → (bandeja) → Configuración**, una
+bandeja API sin conectar muestra la tarjeta **"WhatsApp + Llamadas · Sin conectar"** (solo para administradores)
+con lo que se mantiene y lo que cambia, y el botón **"Conectar este número"**, que abre el mismo modal con esa
+bandeja ya elegida. Al terminar, esa misma pestaña muestra las opciones de la bandeja.
+
 - El provisioner solo cambia el **webhook** de la bandeja para que apunte a la sesión nueva. Nunca la borra:
   si se cancela, expira o falla un paso, le devuelve su webhook anterior.
 - **Importar conversaciones queda desactivado**: ese historial ya está en Chatwoot y se duplicaría.

@@ -330,6 +330,8 @@
     '.astra-md .astra-alert{display:flex;gap:8px;align-items:flex-start;margin-top:8px;padding:10px 12px;border-radius:10px;border:1px solid #f59e0b;background:rgba(245,158,11,.12);color:var(--a-fg);font-size:13px;line-height:1.4}',
     '.astra-md .astra-alert-i{color:#d97706;font-size:16px;line-height:1.1}',
     '.astra-md .astra-warn{border:1px solid var(--a-ac);border-radius:10px;padding:12px;margin-top:12px}',
+    '.astra-md ul.astra-list{margin:6px 0 0;padding-left:20px;color:var(--a-mut);list-style:disc}',
+    '.astra-md ul.astra-list li{margin:2px 0}',
     '.astra-md code{font:12px ui-monospace,SFMono-Regular,Menlo,monospace;background:var(--a-soft);padding:1px 5px;border-radius:4px}',
     '@keyframes astra-spin{to{transform:rotate(360deg)}}'
   ].join('');
@@ -394,7 +396,8 @@
     modal = null;
   }
 
-  function openModal(accountId) {
+  /** prev: valores iniciales del formulario (p. ej. { existingInboxId, lockExisting } desde los ajustes de una bandeja). */
+  function openModal(accountId, prev) {
     if (modal) return;
     var ov = el('div', { class: 'astra-ov', role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Conectar WhatsApp + Llamadas' });
     var box = el('div', { class: 'astra-md' + (isDark() ? ' astra-dark' : '') });
@@ -403,7 +406,7 @@
     modal = { root: ov, box: box, accountId: accountId, stopped: false, provisionId: null, timer: null };
     modal.onKey = function (e) { if (e.key === 'Escape' && modal && modal.canEsc) { e.stopPropagation(); closeModal(); } };
     document.addEventListener('keydown', modal.onKey, true);
-    renderForm({});
+    renderForm(prev || {});
   }
 
   function setBox(nodes, canEsc) {
@@ -471,6 +474,9 @@
     rNew.addEventListener('change', syncTarget); rOld.addEventListener('change', syncTarget);
     hist.addEventListener('change', function () { histDays.disabled = !hist.checked; });
     syncTarget();
+    // abierto desde los ajustes de una bandeja: la bandeja ya está elegida y no se cambia
+    var locked = !!(prev.lockExisting && prev.existingInboxId);
+    if (locked) { optNew.style.display = 'none'; optOld.style.display = 'none'; }
     var owner = modal;
     var gone = function () { return modal !== owner || owner.stopped || !existing.isConnected; };
     api('GET', '/inbox/available?accountId=' + encodeURIComponent(modal.accountId)).then(function (r) {
@@ -488,7 +494,11 @@
         existing.appendChild(o);
       });
       if (prev.existingInboxId) existing.value = String(prev.existingInboxId);
-      existing.disabled = false;
+      existing.disabled = locked;
+      if (locked && existing.value !== String(prev.existingInboxId)) {
+        err.textContent = 'Esta bandeja ya no se puede conectar (quizá ya está conectada). Recarga la página.';
+        err.style.display = '';
+      }
       syncExisting();
     }, function () {
       if (gone()) return;
@@ -536,7 +546,7 @@
     api('GET', '/inbox/recoverable?accountId=' + encodeURIComponent(modal.accountId)).then(function (r) {
       if (gone()) return;
       recList = (r && r.numbers) || [];
-      if (!recList.length) return;
+      if (!recList.length || locked) return;
       recSel.textContent = '';
       recList.forEach(function (n) {
         recSel.appendChild(el('option', { value: n.sessionId, text: (n.name || 'Número') + (n.phone ? ' · +' + n.phone : '') }));
@@ -576,13 +586,16 @@
         name: n, phone: digits, record: rec.checked, method: method,
         mirrorApi: mirror.checked, importHistory: !useExisting && hist.checked, importHistoryDays: Number(histDays.value),
         existingInboxId: exId || null,
-        recoverSessionId: recId || null
+        recoverSessionId: recId || null,
+        lockExisting: locked
       });
     });
 
     setBox([
       el('h2', { text: 'WhatsApp + Llamadas' }),
-      el('p', { text: 'Conecta tu número de WhatsApp para chatear y recibir/hacer llamadas desde este CRM.' }),
+      el('p', { text: locked
+        ? 'Conecta el número de WhatsApp de esta bandeja. Conserva su historial, agentes y automatizaciones.'
+        : 'Conecta tu número de WhatsApp para chatear y recibir/hacer llamadas desde este CRM.' }),
       recBox,
       optNew, optOld, existingBox, nameBox,
       el('label', { class: 'astra-l', for: 'astra-phone', text: 'Número de WhatsApp (con código de país)' }), phone,
@@ -692,7 +705,8 @@
 
   function renderDone(st) {
     lastShown = '';
-    var target = '/app/accounts/' + modal.accountId + '/settings/inboxes/' + encodeURIComponent(st.inboxId);
+    var target = '/app/accounts/' + modal.accountId + '/settings/inboxes/' + encodeURIComponent(st.inboxId) +
+      (modal.form && modal.form.lockExisting ? '/configuration' : ''); // desde los ajustes: vuelve a ver las opciones
     var timer = setTimeout(function () { window.location.assign(target); }, 2500);
     setBox([
       el('div', { class: 'astra-ok', text: '✅' }),
@@ -1045,6 +1059,53 @@
     return card;
   }
 
+  /**
+   * Bandeja API todavía sin conectar (p. ej. la de Evolution): explica qué cambia y
+   * qué se mantiene, y abre el mismo modal de "Añadir entrada" con esta bandeja elegida.
+   */
+  function buildConnectCard(accountId, inboxId, info) {
+    var card = el('div', { class: 'astra-md astra-inline' + (isDark() ? ' astra-dark' : '') });
+    card.setAttribute(INBOX_ATTR, accountId + '/' + inboxId);
+    card.setAttribute('data-astra-connect', '1');
+    var list = function (items) { return el('ul', { class: 'astra-list' }, items.map(function (t) { return el('li', { text: t }); })); };
+    var go = el('button', { class: 'astra-b astra-pri', type: 'button', text: 'Conectar este número' });
+    go.addEventListener('click', function () { openModal(accountId, { existingInboxId: inboxId, lockExisting: true }); });
+    var nodes = [
+      el('h2', null, ['WhatsApp + Llamadas', el('span', { class: 'astra-pill astra-off-t', text: 'Sin conectar' })]),
+      el('p', { text: 'Conecta el número de esta bandeja a WhatsApp + Llamadas. Es lo mismo que "Añadir entrada → WhatsApp + Llamadas → Usar una bandeja existente".' })
+    ];
+    if (info.otherProvider) {
+      nodes.push(el('div', { class: 'astra-alert', role: 'alert' }, [
+        el('span', { class: 'astra-alert-i', 'aria-hidden': 'true', text: '⚠' }),
+        el('span', { text: 'Esta bandeja hoy recibe los mensajes desde otro proveedor. Al vincular el número, esa conexión se cierra sola y deja de funcionar allí. No se puede deshacer.' })
+      ]));
+    }
+    nodes.push(
+      el('div', { class: 'astra-sub', text: 'Se mantiene:' }),
+      list([
+        'El historial de conversaciones y los contactos.',
+        'El nombre de la bandeja, sus agentes y equipos.',
+        'Las automatizaciones, etiquetas, macros y el asistente de Captain conectado.'
+      ]),
+      el('div', { class: 'astra-sub', text: 'Cambia:' }),
+      list([
+        'Los mensajes de WhatsApp entran y salen por WhatsApp + Llamadas (el CRM queda como un dispositivo vinculado más; el celular sigue funcionando).',
+        'Se suman las llamadas de WhatsApp desde el CRM, con grabación opcional.',
+        'No se importan conversaciones: el historial ya está en el CRM.',
+        'Al terminar, aquí mismo aparecen las opciones de la bandeja.'
+      ]),
+      el('div', { class: 'astra-sub', text: 'Antes de empezar:' }),
+      list([
+        'Ten a mano el celular del número para escanear el QR.',
+        'Revisa que tenga un espacio libre en "Dispositivos vinculados" de WhatsApp.',
+        'Si cancelas o no se vincula, la bandeja queda como estaba.'
+      ]),
+      el('div', { class: 'astra-row', style: 'justify-content:flex-start' }, [go])
+    );
+    nodes.forEach(function (n) { card.appendChild(n); });
+    return card;
+  }
+
   function removeInboxCards() {
     Array.prototype.slice.call(document.querySelectorAll('[' + INBOX_ATTR + ']')).forEach(function (n) { if (n.parentNode) n.parentNode.removeChild(n); });
   }
@@ -1062,18 +1123,30 @@
         inboxState.status = d && d.managed ? 'managed' : 'unmanaged';
         inboxState.data = d;
         schedule();
-      }, function () {
+      }, function (e) {
         if (inboxState.key !== key) return;
-        inboxState.status = 'unmanaged'; // 404, sin sesión o error: no mostrar nada
+        inboxState.status = 'unmanaged'; // sin sesión, sin permiso o error: no mostrar nada
+        if (!e || e.code !== 'not_managed') return;
+        // no conectada: ¿es una bandeja API que se puede conectar? (solo administradores)
+        api('GET', '/inbox/available?accountId=' + accountId).then(function (r) {
+          if (inboxState.key !== key) return;
+          var ib = ((r && r.inboxes) || []).filter(function (x) { return Number(x.id) === inboxId; })[0];
+          if (!ib) return;
+          inboxState.status = 'connectable';
+          inboxState.data = ib;
+          schedule();
+        }, function () { /* sin permiso o error: no mostrar nada */ });
       });
       return;
     }
-    if (inboxState.status !== 'managed') return;
+    if (inboxState.status !== 'managed' && inboxState.status !== 'connectable') return;
     var existing = document.querySelector('[' + INBOX_ATTR + ']');
     if (existing && existing.getAttribute(INBOX_ATTR) === key && tab.contains(existing)) return;
     removeInboxCards();
     ensureStyle();
-    tab.appendChild(buildInboxCard(accountId, inboxId, inboxState.data)); // al final de "Configuración"
+    tab.appendChild(inboxState.status === 'managed'
+      ? buildInboxCard(accountId, inboxId, inboxState.data) // al final de "Configuración"
+      : buildConnectCard(accountId, inboxId, inboxState.data));
   }
 
   // ======================================================================
