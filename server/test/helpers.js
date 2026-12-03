@@ -99,6 +99,20 @@ async function mockChatwoot(opts = {}) {
       state.attrDefs.splice(i, 1);
       return send(200, {});
     }
+    // etiquetas de la cuenta (las que crea CAPI)
+    if ((m = req.url.match(/^\/api\/v1\/accounts\/(\d+)\/labels$/))) {
+      if (req.headers.api_access_token !== USER_TOKEN) return send(401, {});
+      state.labels = state.labels || [];
+      if (req.method === 'GET') return send(200, { payload: state.labels.filter((l) => l.account_id === Number(m[1])) });
+      if (req.method === 'POST') {
+        if (state.failLabels) return send(500, {});
+        if (state.labels.some((l) => l.account_id === Number(m[1]) && l.title === body.title)) return send(422, {});
+        const l = { id: state.labels.length + 1, account_id: Number(m[1]), title: body.title, description: body.description, color: body.color, show_on_sidebar: body.show_on_sidebar };
+        state.labels.push(l);
+        return send(200, l);
+      }
+      return send(200, {});
+    }
     // webhooks de la cuenta (solo lo que usa CAPI)
     if ((m = req.url.match(/^\/api\/v1\/accounts\/(\d+)\/webhooks(?:\/(\d+))?$/))) {
       if (req.headers.api_access_token !== USER_TOKEN) return send(401, {});

@@ -420,7 +420,12 @@ const INTEGRATIONS_PAGE = `<div class="grid grid-cols-1 md:grid-cols-2 xl:grid-c
 const ATTR = (key, name, present) => ({ key, name, present });
 const ADS_OFF = { ads: false, capiReady: false, attributes: [ATTR('ctwa_clid', 'Anuncio · Click ID', false), ATTR('meta_ad_id', 'Anuncio · ID', false), ATTR('anuncio_titulo', 'Anuncio · Título', false), ATTR('monto', 'Monto de la venta', false)] };
 const ADS_ON = { ads: true, capiReady: false, attributes: ADS_OFF.attributes.map((a) => ({ ...a, present: a.key !== 'monto' })) };
-const CAPI_READY = { ads: true, capiReady: true, attributes: ADS_OFF.attributes.map((a) => ({ ...a, present: true })), meta: { available: true, config: null } };
+const EVENTS = [
+  { label: 'leadsubmitted', event: 'LeadSubmitted', description: 'Meta: el contacto dejó sus datos o mostró interés real.' },
+  { label: 'qualifiedlead', event: 'QualifiedLead', description: 'Meta: contacto calificado (cumple el perfil, agendó visita o cita).' },
+  { label: 'purchase', event: 'Purchase', description: 'Meta: venta cerrada. Llena el monto antes de poner la etiqueta.' },
+];
+const CAPI_READY = { ads: true, capiReady: true, attributes: ADS_OFF.attributes.map((a) => ({ ...a, present: true })), meta: { available: true, config: null }, events: EVENTS };
 const findBtn = (md, text) => [...md.querySelectorAll('button')].find((b) => b.textContent === text);
 
 const openCard = (dom) => dom.window.document.querySelector('[data-astra-capi="1"]').querySelector('a')
@@ -492,6 +497,30 @@ test('Integraciones: CAPI activa también los anuncios y deja los anuncios bloqu
   assert.match(md.textContent, /Falta conectar con Meta: todavía no se envía nada/);
   assert.ok(md.querySelector('input[type=password]'), 'campos de conexión en el mismo modal, sin reabrir');
   assert.ok(findBtn(md, 'Conectar con Meta'));
+});
+
+test('Integraciones: CAPI activo muestra la lista de etiquetas de eventos y no el campo "Etiqueta de venta"', async () => {
+  const dom = boot('https://crm.example.com/app/accounts/1/settings/integrations', INTEGRATIONS_PAGE, COOKIE);
+  const calls = mockApi(dom, {
+    'GET /account/capi': () => [200, { ...CAPI_READY, meta: { available: true, config: { datasetId: '1449035617173447', wabaId: '2061295954353574', currency: 'PEN', tokenHint: '…xxxx' } } }],
+    'POST /account/capi/meta': () => [200, CAPI_READY],
+  });
+  const d = dom.window.document;
+  d.body.appendChild(d.createElement('i'));
+  await tick(150);
+  openCard(dom);
+  const md = d.querySelector('.astra-md');
+  assert.doesNotMatch(md.textContent, /Etiqueta de venta/);
+  assert.match(md.textContent, /Pon estas etiquetas en la conversación cuando pase cada cosa\. Cada una se avisa a Meta una sola vez:/);
+  const items = [...md.querySelectorAll('li')].map((li) => li.textContent);
+  for (const e of EVENTS) assert.ok(items.some((t) => t.includes(e.label) && t.includes(e.event) && t.includes(e.description)), e.label);
+  assert.match(md.textContent, /Si tus ventas tardan más de una semana, usa también leadsubmitted y qualifiedlead: Meta aprende con lo que pasa en los primeros días\./);
+  // guardar la conexión no manda saleLabel
+  findBtn(md, 'Guardar conexión').click();
+  await tick(150);
+  const save = calls.find((c) => c.key === 'POST /account/capi/meta');
+  assert.ok(save);
+  assert.equal('saleLabel' in save.body, false);
 });
 
 const untick = (dom, ck) => { ck.checked = false; ck.dispatchEvent(new dom.window.Event('change')); };

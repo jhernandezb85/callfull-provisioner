@@ -152,7 +152,7 @@ test('leer y cambiar la configuración de una bandeja conectada', async () => {
 });
 
 const AD_KEYS = ['ctwa_clid', 'meta_ad_id', 'anuncio_titulo', 'anuncio_descripcion', 'anuncio_enlace', 'anuncio_origen'];
-const META = { datasetId: '1449035617173447', wabaId: '2061295954353574', currency: 'PEN', saleLabel: 'venta', metaToken: 'EAAB' + 'x'.repeat(40) };
+const META = { datasetId: '1449035617173447', wabaId: '2061295954353574', currency: 'PEN', metaToken: 'EAAB' + 'x'.repeat(40) };
 
 test('Anuncios de Meta: se crean todos juntos, sin CAPI, idempotente y solo administradores', async () => {
   const s = await setup({ cwOpts: { users: {
@@ -271,6 +271,79 @@ test('capiStatus con CAPI viejo: si crear los atributos falla, devuelve la vista
     assert.equal(r.json.capiReady, true);
     assert.equal(r.json.ads, false);
     assert.equal(attrKeys(s).length, 4);
+  } finally { await s.close(); }
+});
+
+const LABELS = ['leadsubmitted', 'qualifiedlead', 'purchase'];
+const labelTitles = (s) => (s.cw.state.labels || []).map((l) => l.title);
+
+test('ensureLabels: crea las que faltan y salta las existentes', async () => {
+  const s = await setup();
+  try {
+    const cw = s.cw.state;
+    cw.labels = [{ id: 50, account_id: 7, title: 'Purchase', description: 'la del equipo', color: '#000000' }];
+    const defs = LABELS.map((title) => ({ title, description: 'd ' + title, color: '#112233' }));
+    assert.equal(await s.provisioner.cw.ensureLabels(7, USER_TOKEN, defs), true);
+    assert.deepEqual(labelTitles(s).sort(), ['Purchase', 'leadsubmitted', 'qualifiedlead'].sort());
+    assert.equal(cw.labels[0].description, 'la del equipo', 'la existente no se toca');
+    const lead = cw.labels.find((l) => l.title === 'leadsubmitted');
+    assert.equal(lead.show_on_sidebar, true);
+    assert.equal(lead.description, 'd leadsubmitted');
+    assert.equal(await s.provisioner.cw.ensureLabels(7, USER_TOKEN, defs), true);
+    assert.equal(cw.labels.length, 3, 'idempotente');
+    cw.failLabels = true;
+    assert.equal(await s.provisioner.cw.ensureLabels(7, USER_TOKEN, [{ title: 'otra', description: '', color: '#fff' }]), false);
+  } finally { await s.close(); }
+});
+
+test('CAPI: "Activar" crea también las tres etiquetas de eventos; si falla, error y repetir lo completa', async () => {
+  const s = await setup();
+  try {
+    const cw = s.cw.state;
+    cw.failLabels = true;
+    let r = await s.call('POST', '/account/capi', { body: { accountId: 7 } });
+    assert.equal(r.status, 502);
+    assert.match(r.json.error, /etiquetas/);
+    cw.failLabels = false;
+    r = await s.call('POST', '/account/capi', { body: { accountId: 7 } });
+    assert.equal(r.status, 200);
+    assert.deepEqual(labelTitles(s), LABELS);
+    assert.deepEqual(r.json.events.map((e) => e.label), LABELS);
+    assert.match(r.json.events[2].description, /venta cerrada/);
+    await s.call('POST', '/account/capi', { body: { accountId: 7 } });
+    assert.equal(cw.labels.length, 3, 'no duplica');
+  } finally { await s.close(); }
+});
+
+test('capiStatus con CAPI activo de antes: completa las etiquetas; si falla, devuelve la vista; sin CAPI no crea nada', async () => {
+  const s = await setup();
+  try {
+    let r = await s.call('GET', '/account/capi?accountId=7');
+    assert.equal(r.json.capiReady, false);
+    assert.deepEqual(labelTitles(s), [], 'sin CAPI no se crean etiquetas');
+    addDefs(s, [...AD_KEYS, 'monto']);
+    s.cw.state.labels = [{ id: 1, account_id: 7, title: 'leadsubmitted' }];
+    r = await s.call('GET', '/account/capi?accountId=7');
+    assert.equal(r.status, 200);
+    assert.equal(r.json.capiReady, true);
+    assert.deepEqual(labelTitles(s).sort(), [...LABELS].sort());
+    // falla al crear: la tarjeta no se rompe
+    s.cw.state.labels = [];
+    s.cw.state.failLabels = true;
+    r = await s.call('GET', '/account/capi?accountId=7');
+    assert.equal(r.status, 200);
+    assert.equal(r.json.capiReady, true);
+  } finally { await s.close(); }
+});
+
+test('Desactivar CAPI no borra las etiquetas de eventos', async () => {
+  const s = await setup({ capi: true });
+  try {
+    await s.call('POST', '/account/capi', { body: { accountId: 7 } });
+    await s.call('POST', '/account/capi/meta', { body: { accountId: 7, ...META } });
+    const r = await s.call('POST', '/account/capi/off', { body: { accountId: 7 } });
+    assert.equal(r.status, 200);
+    assert.deepEqual(labelTitles(s), LABELS);
   } finally { await s.close(); }
 });
 

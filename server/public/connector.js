@@ -1384,7 +1384,7 @@
       list,
       el('label', { class: 'astra-ck', style: 'margin-top:14px' }, [capiCk, 'Activar API de conversiones (CAPI) ', capiSt]),
       el('div', { class: 'astra-h astra-ind', text: d.capiReady
-        ? 'Activado. Se le avisa a Meta qué clientes compraron. El monto lo pone tu equipo cuando cierra la venta.'
+        ? 'Activado. Se le avisa a Meta cuando un cliente de anuncio avanza o compra. El monto de la venta lo pone tu equipo antes de la etiqueta purchase.'
         : 'Le avisa a Meta qué clientes compraron, para que tus anuncios busquen más clientes como esos. Crea lo que haga falta: los atributos del anuncio (si aún no están) y Monto de la venta.' }),
       capiBox
     ];
@@ -1413,7 +1413,6 @@
     var tok = el('input', { type: 'password', value: '', autocomplete: 'new-password',
       placeholder: c.tokenHint ? 'Guardado (' + c.tokenHint + '). Déjalo vacío para conservarlo' : 'Token del usuario del sistema' });
     var cur = el('input', { type: 'text', value: c.currency || 'PEN', maxlength: '3', autocomplete: 'off', style: 'text-transform:uppercase' });
-    var lab = el('input', { type: 'text', value: c.saleLabel || 'venta', maxlength: '40', autocomplete: 'off' });
     var test = el('input', { type: 'text', value: c.testEventCode || '', placeholder: 'Ej. TEST12345 (vacío = ventas reales)', autocomplete: 'off' });
     var status = el('div', { class: 'astra-h' });
     if (c.datasetId) {
@@ -1429,7 +1428,7 @@
       modal.canEsc = false;
       api('POST', '/account/capi/meta', {
         accountId: modal.accountId, datasetId: ds.value, wabaId: waba.value, metaToken: tok.value,
-        currency: cur.value, saleLabel: lab.value, testEventCode: test.value
+        currency: cur.value, testEventCode: test.value
       }).then(function (r) {
         capiState.data = r;
         if (modal) { modal.canEsc = true; renderCapi(r); }
@@ -1440,13 +1439,18 @@
         mErr.textContent = e.message; mErr.style.display = '';
       });
     });
-    out.push(el('div', { class: 'astra-h', text: 'Cuando una conversación que llegó por un anuncio tenga la etiqueta de venta y el monto lleno, se le avisa la compra a Meta una sola vez (queda anotado en "Meta · Venta enviada"). Para reenviarla, borra ese atributo y vuelve a poner la etiqueta.' }));
+    out.push(el('div', { class: 'astra-h', text: 'Pon estas etiquetas en la conversación cuando pase cada cosa. Cada una se avisa a Meta una sola vez:' }));
+    var evList = el('ul', { style: 'margin:6px 0;padding-left:20px;color:var(--a-mut)' });
+    (d.events || []).forEach(function (e) {
+      evList.appendChild(el('li', null, [el('code', { text: e.label }), ' → ' + e.event + '. ' + e.description]));
+    });
+    out.push(evList);
+    out.push(el('div', { class: 'astra-h', text: 'Si tus ventas tardan más de una semana, usa también leadsubmitted y qualifiedlead: Meta aprende con lo que pasa en los primeros días. Lo avisado queda anotado en "Meta · Venta enviada"; para reenviar un evento, borra su línea y vuelve a poner la etiqueta.' }));
     out.push(status);
     [field('ID del conjunto de datos', ds, 'Administrador de eventos → tu conjunto de datos → Configuración.'),
       field('ID de la cuenta de WhatsApp Business', waba),
       field('Token de acceso', tok, 'De un usuario del sistema de tu portafolio comercial, con permiso sobre el conjunto de datos. Se guarda cifrado y no se vuelve a mostrar.'),
       field('Moneda', cur),
-      field('Etiqueta de venta', lab),
       field('Código de prueba (opcional)', test, 'Con un código, las ventas se ven en "Probar eventos" y no cuentan como reales. Bórralo para empezar a enviar ventas reales.')
     ].forEach(function (ns) { ns.forEach(function (n) { out.push(n); }); });
     out.push(mErr);

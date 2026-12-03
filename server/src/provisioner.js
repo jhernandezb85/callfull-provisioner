@@ -1,7 +1,7 @@
 'use strict';
 
 const { HttpError, normalizePhone, sanitizeInboxName, sha256, newId } = require('./util');
-const { cleanCapiFields, SENT_ATTR } = require('./capi');
+const { cleanCapiFields, SENT_ATTR, EVENTS } = require('./capi');
 
 /** Días de historial permitidos en la UI: 7, 30 o 90 (por defecto 30). */
 function clampDays(v) {
@@ -40,10 +40,12 @@ const CAPI_ATTRIBUTES = [
 ];
 // sin estos tres, CAPI no puede enviar nada
 const CAPI_REQUIRED = ['ctwa_clid', 'meta_ad_id', 'monto'];
+// etiquetas que avisan cada evento a Meta (se crean al activar CAPI; desactivar no las borra)
+const CAPI_LABELS = EVENTS.map((e) => ({ title: e.label, description: e.description, color: e.color }));
 const CAPI_FIRST_MSG = 'Primero activa la API de conversiones.';
 const ADS_NEEDED_MSG = 'La API de conversiones necesita los anuncios activos.';
 // marca que pone el provisioner cuando ya avisó la venta a Meta (evita reenviarla)
-const SENT_ATTR_DEF = { key: SENT_ATTR, name: 'Meta · Venta enviada', type: 'text', description: 'Fecha y monto de la venta avisada a Meta. Bórralo y vuelve a poner la etiqueta para reenviarla.' };
+const SENT_ATTR_DEF = { key: SENT_ATTR, name: 'Meta · Venta enviada', type: 'text', description: 'Eventos avisados a Meta. Borra una línea y vuelve a poner la etiqueta para reenviar ese evento.' };
 /** Agent Bot de la cuenta con el que AstraCalls publica lo escrito desde el celular. */
 const DEVICE_BOT = { name: 'WhatsApp (celular)', description: 'Mensajes escritos desde el celular conectado a WhatsApp + Llamadas.' };
 const DEVICE_TITLE = '📱 Enviado desde el celular';
@@ -523,6 +525,11 @@ class Provisioner {
     try { return !!(await this.cw.ensureConversationAttributes(acct, token, AD_ATTRIBUTES)); } catch { return false; }
   }
 
+  /** Crea las etiquetas de eventos de CAPI que falten. Nunca lanza: devuelve true si existen todas. */
+  async ensureCapiLabels(acct, token) {
+    try { return !!(await this.cw.ensureLabels(acct, token, CAPI_LABELS)); } catch { return false; }
+  }
+
   /** Estado de la cuenta: anuncios de Meta (atributos) y API de conversiones, por separado. */
   async capiStatus(devise, accountId) {
     const { acct, token } = await this._adminToken(devise, accountId);
@@ -534,6 +541,8 @@ class Provisioner {
       await this.ensureAdAttributes(acct, token);
       try { have = (await this.cw.conversationAttributeKeys(acct, token)) || have; } catch { /* se queda la vista anterior */ }
     }
+    // cuentas con CAPI activo de antes de las etiquetas: se crean las que falten (si falla, la vista sigue)
+    if (CAPI_REQUIRED.every((k) => have.has(k))) await this.ensureCapiLabels(acct, token);
     return this._capiView(have, acct);
   }
 
@@ -587,6 +596,7 @@ class Provisioner {
     let ok = false;
     try { ok = await this.cw.ensureConversationAttributes(acct, token, [...AD_ATTRIBUTES, ...CAPI_ATTRIBUTES]); } catch { ok = false; }
     if (!ok) throw new HttpError(502, 'No se pudieron crear los atributos en Chatwoot. Intenta de nuevo.', 'chatwoot_error');
+    if (!(await this.ensureCapiLabels(acct, token))) throw new HttpError(502, 'No se pudieron crear las etiquetas en Chatwoot. Intenta de nuevo.', 'chatwoot_error');
     this.log.info('atributos de CAPI creados', { accountId: acct });
     return this._capiView(await this.cw.conversationAttributeKeys(acct, token) || new Set([...AD_ATTRIBUTES, ...CAPI_ATTRIBUTES].map((d) => d.key)), acct);
   }
@@ -600,6 +610,8 @@ class Provisioner {
       // CAPI: existen los atributos requeridos (puede estarlo en cuentas viejas sin los demás del anuncio)
       capiReady: CAPI_REQUIRED.every((k) => have.has(k)),
       attributes,
+      // etiquetas que el equipo pone en la conversación para avisar cada evento a Meta
+      events: EVENTS.map((e) => ({ label: e.label, event: e.event, description: e.description })),
       meta: {
         available: !!(store && store.ready),
         config: store && accountId ? store.view(accountId) : null,

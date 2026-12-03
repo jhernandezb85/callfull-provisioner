@@ -136,6 +136,36 @@ class ChatwootClient {
   }
 
   /**
+   * Crea en la cuenta las etiquetas que falten (por título, en minúsculas). defs:
+   * [{ title, description, color }]. Las que ya existen no se tocan. Devuelve true si al
+   * final existen todas.
+   */
+  async ensureLabels(accountId, accessToken, defs) {
+    const h = { api_access_token: accessToken };
+    const titles = async () => {
+      const r = await this._json('GET', `/api/v1/accounts/${accountId}/labels`, h);
+      if (!r.ok) return null;
+      const list = Array.isArray(r.data && r.data.payload) ? r.data.payload : (Array.isArray(r.data) ? r.data : []);
+      return new Set(list.filter((l) => l && l.title).map((l) => String(l.title).toLowerCase()));
+    };
+    const have = await titles();
+    if (!have) return false;
+    let ok = true;
+    for (const d of defs) {
+      if (have.has(String(d.title).toLowerCase())) continue;
+      const r = await this._json('POST', `/api/v1/accounts/${accountId}/labels`, h, {
+        title: d.title, description: d.description, color: d.color, show_on_sidebar: true,
+      });
+      if (!r.ok) {
+        // otro camino pudo crearla al mismo tiempo ("ya existe"): cuenta como éxito
+        const now = await titles();
+        if (!(now && now.has(String(d.title).toLowerCase()))) ok = false;
+      }
+    }
+    return ok;
+  }
+
+  /**
    * Borra las definiciones de atributos de conversación con esas claves. Borrar una
    * definición NO borra los valores guardados en las conversaciones. Las claves que ya
    * no existen cuentan como éxito (idempotente). Devuelve true si al final no queda ninguna.
