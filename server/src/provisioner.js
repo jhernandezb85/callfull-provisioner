@@ -40,7 +40,7 @@ const CAPI_ATTRIBUTES = [
 ];
 // sin estos tres, CAPI no puede enviar nada
 const CAPI_REQUIRED = ['ctwa_clid', 'meta_ad_id', 'monto'];
-const ADS_FIRST_MSG = 'Primero activa los anuncios de Meta.';
+const CAPI_FIRST_MSG = 'Primero activa la API de conversiones.';
 // marca que pone el provisioner cuando ya avisó la venta a Meta (evita reenviarla)
 const SENT_ATTR_DEF = { key: SENT_ATTR, name: 'Meta · Venta enviada', type: 'text', description: 'Fecha y monto de la venta avisada a Meta. Bórralo y vuelve a poner la etiqueta para reenviarla.' };
 /** Agent Bot de la cuenta con el que AstraCalls publica lo escrito desde el celular. */
@@ -577,7 +577,7 @@ class Provisioner {
     if (!base) throw new HttpError(503, 'Falta la dirección pública del servidor (PUBLIC_URL). Avisa a soporte.', 'capi_unavailable');
     const haveKeys = await this.cw.conversationAttributeKeys(acct, token);
     if (!haveKeys) throw new HttpError(502, 'No se pudo leer la configuración de Chatwoot. Intenta de nuevo.', 'chatwoot_error');
-    if (!CAPI_REQUIRED.every((k) => haveKeys.has(k))) throw new HttpError(409, ADS_FIRST_MSG, 'ads_required');
+    if (!CAPI_REQUIRED.every((k) => haveKeys.has(k))) throw new HttpError(409, CAPI_FIRST_MSG, 'capi_required');
     const prev = store.get(acct);
     const { fields, error } = cleanCapiFields(body || {}, { hasToken: !!(prev && prev.metaToken) });
     if (error) throw new HttpError(400, error, 'bad_request');

@@ -233,7 +233,7 @@ test('CAPI: conectar con Meta responde 409 si faltan los atributos requeridos', 
     const cw = s.cw.state;
     let r = await s.call('POST', '/account/capi/meta', { body: { accountId: 7, ...META }, headers: {} });
     assert.equal(r.status, 409);
-    assert.match(r.json.error, /Primero activa los anuncios de Meta/);
+    assert.match(r.json.error, /Primero activa la API de conversiones/);
     // con los del anuncio pero sin monto: sigue faltando
     await s.call('POST', '/account/ads', { body: { accountId: 7 } });
     r = await s.call('POST', '/account/capi/meta', { body: { accountId: 7, ...META } });

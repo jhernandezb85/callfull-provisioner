@@ -423,7 +423,7 @@ const ADS_ON = { ads: true, capiReady: false, attributes: ADS_OFF.attributes.map
 const CAPI_READY = { ads: true, capiReady: true, attributes: ADS_OFF.attributes.map((a) => ({ ...a, present: true })), meta: { available: true, config: null } };
 const findBtn = (md, text) => [...md.querySelectorAll('button')].find((b) => b.textContent === text);
 
-test('Integraciones: tarjeta Meta, activar anuncios; CAPI bloqueada hasta entonces', async () => {
+test('Integraciones: tarjeta Meta, activar anuncios; CAPI siempre disponible', async () => {
   const dom = boot('https://crm.example.com/app/accounts/1/settings/integrations', INTEGRATIONS_PAGE, COOKIE);
   const calls = mockApi(dom, {
     'GET /account/capi': () => [200, ADS_OFF],
@@ -449,11 +449,13 @@ test('Integraciones: tarjeta Meta, activar anuncios; CAPI bloqueada hasta entonc
   assert.equal(md.querySelectorAll('input[type=checkbox]').length, 1, 'una sola casilla, sin casillas por atributo');
   assert.doesNotMatch(md.textContent, /márcalos si también/);
   const ck = md.querySelector('#astra-ads-acct');
-  assert.match(ck.closest('label').textContent, /Marca esta casilla si corres anuncios en Meta Ads/);
+  assert.match(ck.closest('label').textContent, /Este número se utiliza para recibir anuncios de Meta/);
   assert.equal(ck.checked, false, 'desmarcada por defecto');
   assert.equal(findBtn(md, 'Activar').disabled, true);
-  const blocked = findBtn(md, 'Primero activa los anuncios de Meta');
-  assert.ok(blocked && blocked.disabled, 'CAPI bloqueada');
+  assert.equal(findBtn(md, 'Primero activa los anuncios de Meta'), undefined, 'CAPI ya no se bloquea');
+  assert.ok(findBtn(md, 'Activar API de conversiones'), 'CAPI siempre disponible');
+  assert.match(md.textContent, /Crea lo que haga falta: los atributos del anuncio \(si aún no están\) y Monto de la venta\./);
+  assert.doesNotMatch(md.textContent, /Si además quieres avisarle a Meta/, 'la frase de CAPI es solo del formulario');
   assert.equal(calls.filter((c) => c.key === 'POST /account/capi').length, 0);
   // marcar y activar
   ck.checked = true; ck.dispatchEvent(new dom.window.Event('change'));
@@ -472,6 +474,28 @@ test('Integraciones: tarjeta Meta, activar anuncios; CAPI bloqueada hasta entonc
   assert.match(d.querySelector('.astra-md').textContent, /Conexión con Meta/);
 });
 
+test('Integraciones: activar CAPI con anuncios sin activar deja también la casilla de anuncios marcada y bloqueada', async () => {
+  const dom = boot('https://crm.example.com/app/accounts/1/settings/integrations', INTEGRATIONS_PAGE, COOKIE);
+  const calls = mockApi(dom, {
+    'GET /account/capi': () => [200, ADS_OFF],
+    'POST /account/capi': () => [200, CAPI_READY],
+  });
+  const d = dom.window.document;
+  d.body.appendChild(d.createElement('i'));
+  await tick(150);
+  d.querySelector('[data-astra-capi="1"]').querySelector('a').dispatchEvent(new dom.window.MouseEvent('click', { bubbles: true, cancelable: true }));
+  let md = d.querySelector('.astra-md');
+  assert.equal(md.querySelector('#astra-ads-acct').checked, false);
+  findBtn(md, 'Activar API de conversiones').click();
+  await tick(150);
+  assert.ok(calls.some((c) => c.key === 'POST /account/capi' && c.body.accountId === 1));
+  assert.equal(calls.filter((c) => c.key === 'POST /account/ads').length, 0);
+  md = d.querySelector('.astra-md');
+  assert.equal(md.querySelector('#astra-ads-acct').checked, true);
+  assert.equal(md.querySelector('#astra-ads-acct').disabled, true);
+  assert.match(md.textContent, /Conexión con Meta/);
+});
+
 test('el formulario de nueva bandeja: casilla de anuncios desmarcada por defecto y se envía marcada', async () => {
   const dom = boot('https://crm.example.com/app/accounts/7/settings/inboxes/new', PAGE, COOKIE);
   await tick();
@@ -482,8 +506,8 @@ test('el formulario de nueva bandeja: casilla de anuncios desmarcada por defecto
   const ads = d.getElementById('astra-ads');
   assert.equal(ads.checked, false);
   assert.equal(ads.disabled, false);
-  assert.match(ads.closest('label').textContent, /Marca esta casilla si corres anuncios en Meta Ads/);
-  assert.match(d.querySelector('.astra-md').textContent, /para que tu asistente de IA y tu equipo lo vean/);
+  assert.match(ads.closest('label').textContent, /Este número se utiliza para recibir anuncios de Meta/);
+  assert.match(d.querySelector('.astra-md').textContent, /\(título, texto, enlace e ID\), para que tu asistente de IA y tu equipo lo vean\. Si además quieres avisarle a Meta qué clientes compraron, activa la API de conversiones en Integraciones → Meta · Anuncios y API de conversiones\./);
   d.getElementById('astra-phone').value = '5215512345678';
   ads.checked = true;
   findBtn(d.querySelector('.astra-md'), 'Conectar').click();

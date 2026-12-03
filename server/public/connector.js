@@ -281,7 +281,9 @@
   ];
   var ARCHIVE_HINT = 'Funciona en los dos sentidos: resolver en el CRM archiva el chat en WhatsApp. Desarchivar en WhatsApp o reabrir en el CRM vuelve a abrirlo en ambos lados.';
   var CONV_HINT = 'Usa "Pendientes" solo si conectaste un asistente de Captain a esta bandeja; si no, nadie las verá como abiertas. Cuando el Captain transfiere la conversación o escribes desde el celular, pasa a abierta. El historial importado siempre entra como resuelto.';
-  var ADS_HINT = 'Guarda en cada conversación el anuncio por el que llegó el cliente, para que tu asistente de IA y tu equipo lo vean.';
+  var ADS_HINT = 'Guarda en cada conversación el anuncio por el que llegó el cliente (título, texto, enlace e ID), para que tu asistente de IA y tu equipo lo vean.';
+  var ADS_LABEL = 'Este número se utiliza para recibir anuncios de Meta';
+  var ADS_HINT_FORM = ADS_HINT + ' Si además quieres avisarle a Meta qué clientes compraron, activa la API de conversiones en Integraciones → Meta · Anuncios y API de conversiones.';
   var READ_HINT = 'Marca como leído todo lo que llega, aunque nadie lo haya visto. Si lo dejas apagado, los mensajes se marcan como leídos cuando alguien responde desde el CRM.';
   var ONLINE_HINT = 'El número aparece "en línea" todo el tiempo. Ojo: mientras está encendido, el celular deja de recibir notificaciones de WhatsApp.';
   var MIRROR_HINT ='Aparecen como notas privadas, para que tu equipo vea lo que envían tus automatizaciones sin abrir conversaciones pendientes.';
@@ -429,7 +431,7 @@
     // anuncios de Meta: atributos de la cuenta (se crean al conectar). Si ya existen, activado y bloqueado.
     var ads = el('input', { type: 'checkbox', id: 'astra-ads' });
     ads.checked = prev.metaAds === true;
-    var adsNote = el('div', { class: 'astra-h astra-ind', text: ADS_HINT });
+    var adsNote = el('div', { class: 'astra-h astra-ind', text: ADS_HINT_FORM });
     var accAds = modal.accountId;
     api('GET', '/account/capi?accountId=' + accAds).then(function (d) {
       if (!modal || modal.accountId !== accAds || !d || !d.ads) return;
@@ -615,7 +617,7 @@
       el('label', { class: 'astra-ck' }, [rec, 'Grabar llamadas']),
       el('label', { class: 'astra-ck' }, [mirror, 'Mostrar en el CRM los mensajes enviados por API (ej. n8n)']),
       el('div', { class: 'astra-h astra-ind', text: MIRROR_HINT }),
-      el('label', { class: 'astra-ck' }, [ads, 'Marca esta casilla si corres anuncios en Meta Ads']),
+      el('label', { class: 'astra-ck' }, [ads, ADS_LABEL]),
       adsNote,
       histBox,
       histOff,
@@ -1287,7 +1289,6 @@
   function renderCapi(d) {
     var err = el('div', { class: 'astra-err', style: 'display:none' });
     var attrs = d.attributes || [];
-    var has = function (k) { return attrs.some(function (a) { return a.key === k && a.present; }); };
     var adAttrs = attrs.filter(function (a) { return a.key !== 'monto'; });
     var close = el('button', { class: 'astra-b', type: 'button', text: 'Cerrar', onclick: closeModal });
 
@@ -1321,25 +1322,21 @@
     var nodes = [
       el('h2', { text: 'Meta · Anuncios y API de conversiones' }),
       el('div', { class: 'astra-sub', text: 'Anuncios de Meta' }),
-      el('label', { class: 'astra-ck' }, [adsCk, 'Marca esta casilla si corres anuncios en Meta Ads']),
+      el('label', { class: 'astra-ck' }, [adsCk, ADS_LABEL]),
       el('div', { class: 'astra-h astra-ind', text: d.ads ? 'Activado. Para desactivarlo, borra los atributos "Anuncio · …" en Ajustes → Atributos personalizados.' : ADS_HINT }),
       list
     ];
     if (!d.ads) nodes.push(el('div', { class: 'astra-row' }, [adsGo]));
 
-    // ---- parte 2: API de conversiones (solo si ya están los atributos requeridos) ----
+    // ---- parte 2: API de conversiones (siempre disponible: crea lo que falte) ----
     nodes.push(el('div', { class: 'astra-sub', text: 'API de conversiones (CAPI)' }));
     nodes.push(el('p', { text: 'Con el anuncio y su Click ID guardados, se le puede avisar a Meta quién compró, para que tus anuncios busquen más clientes como esos. El monto lo pone tu equipo cuando cierra la venta.' }));
     if (d.capiReady) {
       metaSection(d).forEach(function (n) { nodes.push(n); });
-    } else if (!has('ctwa_clid') || !has('meta_ad_id')) {
-      var blocked = el('button', { class: 'astra-b astra-pri', type: 'button', text: 'Primero activa los anuncios de Meta' });
-      blocked.disabled = true;
-      nodes.push(el('div', { class: 'astra-row' }, [blocked]));
     } else {
       var capiGo = el('button', { class: 'astra-b astra-pri', type: 'button', text: 'Activar API de conversiones' });
       capiGo.addEventListener('click', function () { call('/account/capi', capiGo, 'Activando…'); });
-      nodes.push(el('div', { class: 'astra-h', text: 'Se crea el atributo "Monto de la venta" (monto).' }));
+      nodes.push(el('div', { class: 'astra-h', text: 'Crea lo que haga falta: los atributos del anuncio (si aún no están) y Monto de la venta.' }));
       nodes.push(el('div', { class: 'astra-row' }, [capiGo]));
     }
     nodes.push(err);
