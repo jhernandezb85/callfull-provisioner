@@ -151,7 +151,10 @@ test('leer y cambiar la configuración de una bandeja conectada', async () => {
   } finally { await s.close(); }
 });
 
-test('Meta · API de conversiones: atributos del anuncio en la cuenta', async () => {
+const AD_KEYS = ['ctwa_clid', 'meta_ad_id', 'anuncio_titulo', 'anuncio_descripcion', 'anuncio_enlace', 'anuncio_origen'];
+const META = { datasetId: '1449035617173447', wabaId: '2061295954353574', currency: 'PEN', saleLabel: 'venta', metaToken: 'EAAB' + 'x'.repeat(40) };
+
+test('Anuncios de Meta: se crean todos juntos, sin CAPI, idempotente y solo administradores', async () => {
   const s = await setup({ cwOpts: { users: {
     'admin@example.com': { id: 1, role: 'administrator', accountId: 7, token: USER_TOKEN },
     'agente@example.com': { id: 2, role: 'agent', accountId: 7, token: USER_TOKEN },
@@ -160,29 +163,86 @@ test('Meta · API de conversiones: atributos del anuncio en la cuenta', async ()
     const cw = s.cw.state;
     let r = await s.call('GET', '/account/capi?accountId=7');
     assert.equal(r.status, 200);
-    assert.equal(r.json.enabled, false);
-    assert.deepEqual(r.json.attributes.map((a) => a.key), ['ctwa_clid', 'meta_ad_id', 'monto', 'anuncio_titulo', 'anuncio_origen', 'anuncio_enlace']);
+    assert.equal(r.json.ads, false);
+    assert.equal(r.json.capiReady, false);
+    assert.deepEqual(r.json.attributes.map((a) => a.key), [...AD_KEYS, 'monto']);
     // si Chatwoot falla, error claro
     cw.failAttrs = true;
-    assert.equal((await s.call('POST', '/account/capi', { body: { accountId: 7 } })).status, 502);
+    assert.equal((await s.call('POST', '/account/ads', { body: { accountId: 7 } })).status, 502);
     cw.failAttrs = false;
+    r = await s.call('POST', '/account/ads', { body: { accountId: 7 } });
+    assert.equal(r.status, 200);
+    assert.equal(r.json.ads, true);
+    assert.equal(r.json.capiReady, false, 'sin monto, CAPI no está lista');
+    assert.deepEqual(cw.attrDefs.map((d) => d.attribute_key), AD_KEYS, 'solo los del anuncio, sin monto');
+    assert.ok(cw.attrDefs.every((d) => d.attribute_model === 'conversation_attribute' && d.account_id === 7));
+    const desc = cw.attrDefs.find((d) => d.attribute_key === 'anuncio_descripcion');
+    assert.equal(desc.attribute_display_type, 'text');
+    assert.equal(desc.attribute_display_name, 'Anuncio · Descripción');
+    assert.equal(cw.attrDefs.find((d) => d.attribute_key === 'anuncio_enlace').attribute_display_type, 'link');
+    await s.call('POST', '/account/ads', { body: { accountId: 7 } });
+    assert.equal(cw.attrDefs.length, 6, 'no duplica');
+    // "Activar CAPI" crea monto y no repite los del anuncio
     r = await s.call('POST', '/account/capi', { body: { accountId: 7 } });
     assert.equal(r.status, 200);
-    assert.equal(r.json.enabled, true);
-    assert.ok(cw.attrDefs.every((d) => d.attribute_model === 'conversation_attribute' && d.account_id === 7));
+    assert.equal(r.json.capiReady, true);
+    assert.equal(cw.attrDefs.length, 7);
     assert.equal(cw.attrDefs.find((d) => d.attribute_key === 'monto').attribute_display_type, 'number');
-    assert.deepEqual(cw.attrDefs.map((d) => d.attribute_key), ['ctwa_clid', 'meta_ad_id', 'monto'], 'sin marcar, solo los de CAPI');
-    r = await s.call('POST', '/account/capi', { body: { accountId: 7, extras: ['anuncio_titulo', 'inventado'] } });
-    assert.equal(cw.attrDefs.length, 4, 'agrega solo el opcional marcado (y nunca uno inventado)');
-    assert.equal(r.json.attributes.find((a) => a.key === 'anuncio_titulo').present, true);
-    await s.call('POST', '/account/capi', { body: { accountId: 7 } });
-    assert.equal(cw.attrDefs.length, 4, 'no duplica');
-    assert.equal((await s.call('GET', '/account/capi?accountId=7')).json.enabled, true);
     // solo administradores
     const agent = { ...DEVISE, uid: 'agente@example.com' };
     assert.equal((await s.call('GET', '/account/capi?accountId=7', { devise: agent })).status, 403);
+    assert.equal((await s.call('POST', '/account/ads', { body: { accountId: 7 }, devise: agent })).status, 403);
     assert.equal((await s.call('POST', '/account/capi', { body: { accountId: 7 }, devise: agent })).status, 403);
     assert.equal((await s.call('GET', '/account/capi?accountId=8')).status, 403, 'otra cuenta');
+  } finally { await s.close(); }
+});
+
+test('CAPI: "Activar" crea monto y, si faltan, los del anuncio', async () => {
+  const s = await setup();
+  try {
+    const r = await s.call('POST', '/account/capi', { body: { accountId: 7 } });
+    assert.equal(r.status, 200);
+    assert.equal(r.json.ads, true);
+    assert.equal(r.json.capiReady, true);
+    assert.equal(s.cw.state.attrDefs.length, 7);
+  } finally { await s.close(); }
+});
+
+test('ensureAdAttributes: salta los existentes y "ya existe" por carrera cuenta como éxito', async () => {
+  const s = await setup();
+  try {
+    const cw = s.cw.state;
+    // la cuenta ya tenía 2 (instalación vieja): solo se crean los que faltan
+    for (const k of ['ctwa_clid', 'meta_ad_id']) cw.attrDefs.push({ id: cw.attrDefs.length + 1, account_id: 7, attribute_key: k, attribute_model: 'conversation_attribute' });
+    assert.equal(await s.provisioner.ensureAdAttributes(7, USER_TOKEN), true);
+    assert.deepEqual(cw.attrDefs.map((d) => d.attribute_key), ['ctwa_clid', 'meta_ad_id', 'anuncio_titulo', 'anuncio_descripcion', 'anuncio_enlace', 'anuncio_origen']);
+    // carrera: otro camino crea la clave justo antes y Chatwoot responde 422
+    cw.attrDefs.length = 0;
+    cw.raceKeys = new Set(['anuncio_titulo']);
+    assert.equal(await s.provisioner.ensureAdAttributes(7, USER_TOKEN), true);
+    assert.equal(cw.attrDefs.length, 6, 'sin duplicados');
+    // un fallo real (500) sí es error y no lanza
+    cw.attrDefs.length = 0; cw.raceKeys = null; cw.failAttrs = true;
+    assert.equal(await s.provisioner.ensureAdAttributes(7, USER_TOKEN), false);
+  } finally { await s.close(); }
+});
+
+test('CAPI: conectar con Meta responde 409 si faltan los atributos requeridos', async () => {
+  const s = await setup({ capi: true });
+  try {
+    const cw = s.cw.state;
+    let r = await s.call('POST', '/account/capi/meta', { body: { accountId: 7, ...META }, headers: {} });
+    assert.equal(r.status, 409);
+    assert.match(r.json.error, /Primero activa los anuncios de Meta/);
+    // con los del anuncio pero sin monto: sigue faltando
+    await s.call('POST', '/account/ads', { body: { accountId: 7 } });
+    r = await s.call('POST', '/account/capi/meta', { body: { accountId: 7, ...META } });
+    assert.equal(r.status, 409);
+    // con todo: pasa el filtro (y se crea capi_enviado)
+    await s.call('POST', '/account/capi', { body: { accountId: 7 } });
+    r = await s.call('POST', '/account/capi/meta', { body: { accountId: 7, ...META } });
+    assert.equal(r.status, 200, JSON.stringify(r.json));
+    assert.ok(cw.attrDefs.some((d) => d.attribute_key === 'capi_enviado'));
   } finally { await s.close(); }
 });
 

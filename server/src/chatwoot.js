@@ -126,7 +126,11 @@ class ChatwootClient {
         attribute_display_type: d.type,
         attribute_description: d.description,
       });
-      if (!r.ok) ok = false;
+      if (!r.ok) {
+        // otro camino pudo crearla al mismo tiempo ("ya existe"): cuenta como éxito
+        const now = await this.conversationAttributeKeys(accountId, accessToken);
+        if (!(now && now.has(d.key))) ok = false;
+      }
     }
     return ok;
   }

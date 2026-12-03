@@ -121,6 +121,7 @@ function createApp({ cfg, provisioner, log, capiSender }) {
       deviceMode: typeof b.deviceMode === 'string' ? b.deviceMode : undefined,
       existingInboxId: b.existingInboxId,
       recoverSessionId: b.recoverSessionId,
+      metaAds: b.metaAds === true,
     });
     res.status(201).json(out);
   }));
@@ -187,12 +188,20 @@ function createApp({ cfg, provisioner, log, capiSender }) {
     res.json(await provisioner.capiStatus(devise, req.query.accountId));
   }));
 
+  api.post('/account/ads', wrap(async (req, res) => {
+    writeLimit(req);
+    const devise = needDevise(req);
+    res.setHeader('Cache-Control', 'no-store');
+    const b = req.body || {};
+    res.json(await provisioner.enableAds(devise, b.accountId));
+  }));
+
   api.post('/account/capi', wrap(async (req, res) => {
     writeLimit(req);
     const devise = needDevise(req);
     res.setHeader('Cache-Control', 'no-store');
     const b = req.body || {};
-    res.json(await provisioner.enableCapi(devise, b.accountId, b.extras));
+    res.json(await provisioner.enableCapi(devise, b.accountId));
   }));
 
   api.post('/account/capi/meta', wrap(async (req, res) => {

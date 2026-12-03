@@ -21,19 +21,26 @@ const CONTACT_DELETE = ['note', 'delete'];
 const CONV_STATUS = ['open', 'pending'];
 // espejo archivar (WhatsApp) <-> resolver (Chatwoot): desactivado, resuelta o pendiente
 const ARCHIVE_SYNC = ['off', 'resolved', 'pending'];
-// atributos de conversación con los datos del anuncio (para CAPI). Son de la CUENTA:
-// se crean desde la tarjeta "Meta · API de conversiones" en Integraciones, y
-// AstraCalls los llena en cualquier bandeja de la cuenta si existen.
-// Los "required" son los que usa CAPI; los demás son opcionales (ya están en la
-// nota y en el primer mensaje) y se crean solo si el administrador los marca.
+// Atributos de conversación con los datos del anuncio de Meta. Son de la CUENTA:
+// se crean todos juntos (casilla al crear/conectar una bandeja, o desde la tarjeta
+// "Anuncios de Meta" en Integraciones) y AstraCalls los llena en cualquier bandeja
+// de la cuenta si existen. El asistente de IA los ve en cada conversación.
+// No dependen de CAPI: CAPI solo se activa si ya existen.
 const AD_ATTRIBUTES = [
-  { key: 'ctwa_clid', required: true, name: 'Anuncio · Click ID', type: 'text', description: 'Click ID del anuncio de WhatsApp (ctwa_clid), para la API de conversiones de Meta' },
-  { key: 'meta_ad_id', required: true, name: 'Anuncio · ID', type: 'text', description: 'ID del anuncio por el que llegó el contacto' },
-  { key: 'monto', required: true, name: 'Monto de la venta', type: 'number', description: 'Lo llena el equipo al cerrar la venta; es el valor que se le envía a Meta' },
+  { key: 'ctwa_clid', name: 'Anuncio · Click ID', type: 'text', description: 'Click ID del anuncio de WhatsApp (ctwa_clid), para la API de conversiones de Meta' },
+  { key: 'meta_ad_id', name: 'Anuncio · ID', type: 'text', description: 'ID del anuncio por el que llegó el contacto' },
   { key: 'anuncio_titulo', name: 'Anuncio · Título', type: 'text', description: 'Título del anuncio' },
-  { key: 'anuncio_origen', name: 'Anuncio · Origen', type: 'text', description: 'Origen del anuncio (ej. FB_Ads)' },
+  { key: 'anuncio_descripcion', name: 'Anuncio · Descripción', type: 'text', description: 'Texto del anuncio por el que llegó el contacto' },
   { key: 'anuncio_enlace', name: 'Anuncio · Enlace', type: 'link', description: 'Enlace del anuncio' },
+  { key: 'anuncio_origen', name: 'Anuncio · Origen', type: 'text', description: 'Origen del anuncio (ej. FB_Ads)' },
 ];
+// atributos propios de la API de conversiones (capi_enviado lo crea saveCapiMeta)
+const CAPI_ATTRIBUTES = [
+  { key: 'monto', name: 'Monto de la venta', type: 'number', description: 'Lo llena el equipo al cerrar la venta; es el valor que se le envía a Meta' },
+];
+// sin estos tres, CAPI no puede enviar nada
+const CAPI_REQUIRED = ['ctwa_clid', 'meta_ad_id', 'monto'];
+const ADS_FIRST_MSG = 'Primero activa los anuncios de Meta.';
 // marca que pone el provisioner cuando ya avisó la venta a Meta (evita reenviarla)
 const SENT_ATTR_DEF = { key: SENT_ATTR, name: 'Meta · Venta enviada', type: 'text', description: 'Fecha y monto de la venta avisada a Meta. Bórralo y vuelve a poner la etiqueta para reenviarla.' };
 /** Agent Bot de la cuenta con el que AstraCalls publica lo escrito desde el celular. */
@@ -217,7 +224,7 @@ class Provisioner {
     };
   }
 
-  async provision({ devise, accountId, inboxName, phone, record, method, importHistory, importHistoryDays, mirrorApi, deviceMode, existingInboxId, recoverSessionId }) {
+  async provision({ devise, accountId, inboxName, phone, record, method, importHistory, importHistoryDays, mirrorApi, deviceMode, existingInboxId, recoverSessionId, metaAds }) {
     const histDays = clampDays(importHistoryDays);
     const acct = Number(accountId);
     if (!Number.isInteger(acct) || acct <= 0) throw new HttpError(400, 'Cuenta no válida.', 'bad_request');
@@ -348,6 +355,14 @@ class Provisioner {
       method, code, record: !!record, phone: digits, token, createdAt: created_at,
       expiresAt: created_at + this.cfg.ttlMs, lastPair: created_at, connected: false, connectedPhone: '', cancelled: false,
     });
+    // atributos del anuncio (opcional): si falla, la bandeja igual queda lista y se avisa al terminar
+    if (metaAds === true) {
+      const okAds = await this.ensureAdAttributes(acct, token);
+      if (!okAds) {
+        this.items.get(id).warning = 'La bandeja quedó lista, pero no se pudieron crear los atributos del anuncio. Puedes crearlos desde Integraciones.';
+        this.log.warn('provision: no se pudieron crear los atributos del anuncio', { provisionId: id, accountId: acct });
+      }
+    }
     this.log.info('provision creada', { provisionId: id, accountId: acct, inboxId: created.inboxId, method, existingInbox: !!reuse, recovered: !!recover });
     return { provisionId: id };
   }
@@ -498,7 +513,16 @@ class Provisioner {
     return { acct, token: profile.access_token };
   }
 
-  /** Estado: activado si la cuenta tiene todos los atributos del anuncio. */
+  /**
+   * Crea en la cuenta los atributos del anuncio que falten. Idempotente: salta los que ya
+   * existen y cuenta como éxito que otro camino los haya creado al mismo tiempo.
+   * Nunca lanza: devuelve true si al final existen todos.
+   */
+  async ensureAdAttributes(acct, token) {
+    try { return !!(await this.cw.ensureConversationAttributes(acct, token, AD_ATTRIBUTES)); } catch { return false; }
+  }
+
+  /** Estado de la cuenta: anuncios de Meta (atributos) y API de conversiones, por separado. */
   async capiStatus(devise, accountId) {
     const { acct, token } = await this._adminToken(devise, accountId);
     const have = await this.cw.conversationAttributeKeys(acct, token);
@@ -506,23 +530,32 @@ class Provisioner {
     return this._capiView(have, acct);
   }
 
-  /** Crea en la cuenta los atributos del anuncio que falten: los de CAPI y los opcionales marcados. */
-  async enableCapi(devise, accountId, extras) {
+  /** Anuncios de Meta: crea los atributos del anuncio que falten (sin tocar CAPI). */
+  async enableAds(devise, accountId) {
     const { acct, token } = await this._adminToken(devise, accountId);
-    const wanted = new Set(Array.isArray(extras) ? extras.map(String) : []);
-    const defs = AD_ATTRIBUTES.filter((d) => d.required || wanted.has(d.key));
-    let ok = false;
-    try { ok = await this.cw.ensureConversationAttributes(acct, token, defs); } catch { ok = false; }
-    if (!ok) throw new HttpError(502, 'No se pudieron crear los atributos del anuncio en Chatwoot. Intenta de nuevo.', 'chatwoot_error');
+    if (!(await this.ensureAdAttributes(acct, token))) throw new HttpError(502, 'No se pudieron crear los atributos del anuncio en Chatwoot. Intenta de nuevo.', 'chatwoot_error');
     this.log.info('atributos de anuncio creados', { accountId: acct });
-    return this._capiView(await this.cw.conversationAttributeKeys(acct, token) || new Set(defs.map((d) => d.key)), acct);
+    return this._capiView(await this.cw.conversationAttributeKeys(acct, token) || new Set(AD_ATTRIBUTES.map((d) => d.key)), acct);
+  }
+
+  /** API de conversiones: crea "monto" y, si faltan, los atributos del anuncio. */
+  async enableCapi(devise, accountId) {
+    const { acct, token } = await this._adminToken(devise, accountId);
+    let ok = false;
+    try { ok = await this.cw.ensureConversationAttributes(acct, token, [...AD_ATTRIBUTES, ...CAPI_ATTRIBUTES]); } catch { ok = false; }
+    if (!ok) throw new HttpError(502, 'No se pudieron crear los atributos en Chatwoot. Intenta de nuevo.', 'chatwoot_error');
+    this.log.info('atributos de CAPI creados', { accountId: acct });
+    return this._capiView(await this.cw.conversationAttributeKeys(acct, token) || new Set([...AD_ATTRIBUTES, ...CAPI_ATTRIBUTES].map((d) => d.key)), acct);
   }
 
   _capiView(have, accountId) {
-    const attributes = AD_ATTRIBUTES.map((d) => ({ key: d.key, name: d.name, required: !!d.required, present: have.has(d.key) }));
+    const attributes = [...AD_ATTRIBUTES, ...CAPI_ATTRIBUTES].map((d) => ({ key: d.key, name: d.name, present: have.has(d.key) }));
     const store = this.capiStore;
     return {
-      enabled: attributes.filter((a) => a.required).every((a) => a.present),
+      // anuncios de Meta: todos los atributos del anuncio existen
+      ads: AD_ATTRIBUTES.every((d) => have.has(d.key)),
+      // CAPI: existen los atributos requeridos (puede estarlo en cuentas viejas sin los demás del anuncio)
+      capiReady: CAPI_REQUIRED.every((k) => have.has(k)),
       attributes,
       meta: {
         available: !!(store && store.ready),
@@ -542,6 +575,9 @@ class Provisioner {
     if (!store || !store.ready || !this.capiSender) throw new HttpError(503, 'Falta configurar el servidor (CAPI_SECRET). Avisa a soporte.', 'capi_unavailable');
     const base = this.cfg.publicUrl || publicBase;
     if (!base) throw new HttpError(503, 'Falta la dirección pública del servidor (PUBLIC_URL). Avisa a soporte.', 'capi_unavailable');
+    const haveKeys = await this.cw.conversationAttributeKeys(acct, token);
+    if (!haveKeys) throw new HttpError(502, 'No se pudo leer la configuración de Chatwoot. Intenta de nuevo.', 'chatwoot_error');
+    if (!CAPI_REQUIRED.every((k) => haveKeys.has(k))) throw new HttpError(409, ADS_FIRST_MSG, 'ads_required');
     const prev = store.get(acct);
     const { fields, error } = cleanCapiFields(body || {}, { hasToken: !!(prev && prev.metaToken) });
     if (error) throw new HttpError(400, error, 'bad_request');
@@ -606,7 +642,7 @@ class Provisioner {
 
   async status(id, devise) {
     const item = await this._authorized(id, devise);
-    const base = { inboxId: item.inboxId, accountId: item.accountId };
+    const base = { inboxId: item.inboxId, accountId: item.accountId, ...(item.warning ? { warning: item.warning } : {}) };
     if (item.cancelled) return { state: 'cancelled', ...base };
     if (this.now() > item.expiresAt && !item.connected) return { state: 'expired', ...base };
     if (item.connected) return { state: 'connected', connectedPhone: item.connectedPhone, ...base };

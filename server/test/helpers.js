@@ -1,6 +1,10 @@
 'use strict';
 
 const http = require('node:http');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const { CapiStore } = require('../src/capi');
 const { load } = require('../src/config');
 const { ChatwootClient } = require('../src/chatwoot');
 const { AstraCallsClient } = require('../src/astracalls');
@@ -75,10 +79,21 @@ async function mockChatwoot(opts = {}) {
       const acct = Number(m[1]);
       if (req.method === 'GET') return send(200, state.attrDefs.filter((d) => d.account_id === acct));
       if (req.method === 'POST') {
+        const dup = (k) => state.attrDefs.some((x) => x.account_id === acct && x.attribute_key === k);
+        // carrera: otro camino la crea justo antes y Chatwoot responde "ya existe" (422)
+        if (state.raceKeys && state.raceKeys.has(body.attribute_key) && !dup(body.attribute_key)) {
+          state.attrDefs.push({ id: state.attrDefs.length + 1, account_id: acct, attribute_key: body.attribute_key, attribute_model: body.attribute_model, attribute_display_name: body.attribute_display_name, attribute_display_type: body.attribute_display_type });
+        }
+        if (dup(body.attribute_key)) return send(422, { message: 'Attribute key has already been taken' });
         const d = { id: state.attrDefs.length + 1, account_id: acct, attribute_key: body.attribute_key, attribute_model: body.attribute_model, attribute_display_name: body.attribute_display_name, attribute_display_type: body.attribute_display_type };
         state.attrDefs.push(d);
         return send(200, d);
       }
+    }
+    // webhooks de la cuenta (solo lo que usa CAPI)
+    if ((m = req.url.match(/^\/api\/v1\/accounts\/(\d+)\/webhooks(?:\/\d+)?$/))) {
+      if (req.headers.api_access_token !== USER_TOKEN) return send(401, {});
+      return send(200, req.method === 'GET' ? { payload: { webhooks: [] } } : {});
     }
     // Agent Bots de la cuenta (como Chatwoot: el token se entrega a administradores)
     if ((m = req.url.match(/^\/api\/v1\/accounts\/(\d+)\/agent_bots(?:\/(\d+))?$/))) {
@@ -199,7 +214,7 @@ async function mockEvolution() {
 }
 
 /** Monta todo el sistema contra los mocks. */
-async function setup({ cwOpts, acOpts, env } = {}) {
+async function setup({ cwOpts, acOpts, env, capi } = {}) {
   const cw = await mockChatwoot(cwOpts);
   const ac = await mockAstraCalls(acOpts);
   const evo = await mockEvolution();
@@ -217,7 +232,12 @@ async function setup({ cwOpts, acOpts, env } = {}) {
   const chatwoot = new ChatwootClient({ baseUrl: cfg.chatwootUrl, timeoutMs: cfg.httpTimeoutMs });
   const astracalls = new AstraCallsClient({ baseUrl: cfg.astracallsUrl, apiKey: cfg.astracallsApiKey, publicUrl: cfg.astracallsPublicUrl, timeoutMs: cfg.httpTimeoutMs, log });
   const evolution = new EvolutionClient({ baseUrl: cfg.evolutionUrl, apiKey: cfg.evolutionApiKey, timeoutMs: cfg.httpTimeoutMs });
-  const provisioner = new Provisioner({ cfg, chatwoot, astracalls, log, evolution });
+  // capi: true → almacén de CAPI listo y un "Meta" simulado que acepta cualquier token
+  const capiOpts = capi ? (() => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'prov-capi-'));
+    return { capiStore: new CapiStore({ file: path.join(dir, 'capi.json'), secret: 's3cr3t' }), capiSender: { verifyDataset: async () => 'Dataset' } };
+  })() : {};
+  const provisioner = new Provisioner({ cfg, chatwoot, astracalls, log, evolution, ...capiOpts });
   const app = createApp({ cfg, provisioner, log });
   const { server, url } = await listen(app);
   const call = (method, path, { body, headers, devise = DEVISE, origin = 'https://crm.example.com' } = {}) =>
