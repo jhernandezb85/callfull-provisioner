@@ -133,3 +133,14 @@ test('verifyDataset: token que solo envía eventos (#100) se acepta; token invá
   const ok = { ok: true, json: async () => ({ id: '1', name: 'WABA' }) };
   assert.equal(await mk(ok, false).verifyDataset('1', 't'), 'WABA');
 });
+
+test('cuenta sin conexión (tras desactivar): el hook no envía nada a Meta', async () => {
+  const { sender, rec, sent } = setup();
+  assert.equal(sender.store.delete(1), true);
+  assert.equal(sender.store.delete(1), false, 'idempotente');
+  assert.equal(sender.store.get(1), null);
+  assert.equal(await sender.handle(1, rec.hookSecret, hook()), 'skip:no_config');
+  assert.equal(sent.length, 0);
+  // y queda borrado también en el archivo
+  assert.equal(new CapiStore({ file: sender.store.file, secret: 's3cr3t' }).get(1), null);
+});

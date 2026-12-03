@@ -41,6 +41,7 @@ const CAPI_ATTRIBUTES = [
 // sin estos tres, CAPI no puede enviar nada
 const CAPI_REQUIRED = ['ctwa_clid', 'meta_ad_id', 'monto'];
 const CAPI_FIRST_MSG = 'Primero activa la API de conversiones.';
+const ADS_NEEDED_MSG = 'La API de conversiones necesita los anuncios activos.';
 // marca que pone el provisioner cuando ya avisó la venta a Meta (evita reenviarla)
 const SENT_ATTR_DEF = { key: SENT_ATTR, name: 'Meta · Venta enviada', type: 'text', description: 'Fecha y monto de la venta avisada a Meta. Bórralo y vuelve a poner la etiqueta para reenviarla.' };
 /** Agent Bot de la cuenta con el que AstraCalls publica lo escrito desde el celular. */
@@ -525,9 +526,51 @@ class Provisioner {
   /** Estado de la cuenta: anuncios de Meta (atributos) y API de conversiones, por separado. */
   async capiStatus(devise, accountId) {
     const { acct, token } = await this._adminToken(devise, accountId);
+    let have = await this.cw.conversationAttributeKeys(acct, token);
+    if (!have) throw new HttpError(502, 'No se pudo leer la configuración de Chatwoot. Intenta de nuevo.', 'chatwoot_error');
+    // cuentas que activaron CAPI antes de que existieran todos los atributos del anuncio:
+    // se completan los que faltan. Si falla, la vista se devuelve como está.
+    if (CAPI_REQUIRED.every((k) => have.has(k)) && !AD_ATTRIBUTES.every((d) => have.has(d.key))) {
+      await this.ensureAdAttributes(acct, token);
+      try { have = (await this.cw.conversationAttributeKeys(acct, token)) || have; } catch { /* se queda la vista anterior */ }
+    }
+    return this._capiView(have, acct);
+  }
+
+  /**
+   * Desactiva anuncios: borra las definiciones del anuncio (los valores ya guardados en las
+   * conversaciones no se borran). Solo con CAPI apagado.
+   */
+  async disableAds(devise, accountId) {
+    const { acct, token } = await this._adminToken(devise, accountId);
     const have = await this.cw.conversationAttributeKeys(acct, token);
     if (!have) throw new HttpError(502, 'No se pudo leer la configuración de Chatwoot. Intenta de nuevo.', 'chatwoot_error');
-    return this._capiView(have, acct);
+    if (CAPI_REQUIRED.every((k) => have.has(k))) throw new HttpError(409, ADS_NEEDED_MSG, 'capi_active');
+    let ok = false;
+    try { ok = await this.cw.deleteConversationAttributes(acct, token, AD_ATTRIBUTES.map((d) => d.key)); } catch { ok = false; }
+    if (!ok) throw new HttpError(502, 'No se pudieron quitar los atributos del anuncio en Chatwoot. Intenta de nuevo.', 'chatwoot_error');
+    this.log.info('atributos de anuncio borrados', { accountId: acct });
+    return this._capiView(await this.cw.conversationAttributeKeys(acct, token) || new Set(), acct);
+  }
+
+  /**
+   * Desactiva CAPI: borra la conexión con Meta, el webhook de la cuenta y las definiciones
+   * `monto` y `capi_enviado`. Los atributos del anuncio no se tocan. Repetirlo termina el trabajo.
+   */
+  async disableCapi(devise, accountId, publicBase) {
+    const { acct, token } = await this._adminToken(devise, accountId);
+    const base = this.cfg.publicUrl || publicBase;
+    if (!base) throw new HttpError(503, 'Falta la dirección pública del servidor (PUBLIC_URL). Avisa a soporte.', 'capi_unavailable');
+    const fail = (what) => new HttpError(502, `No se pudo desactivar la API de conversiones (${what}). Intenta de nuevo.`, 'chatwoot_error');
+    try { if (this.capiStore) this.capiStore.delete(acct); } catch { throw fail('conexión con Meta'); }
+    let hooks = false;
+    try { hooks = await this.cw.deleteAccountWebhooks(acct, token, `${base}/capi/hook/${acct}/`); } catch { hooks = false; }
+    if (!hooks) throw fail('webhook');
+    let attrs = false;
+    try { attrs = await this.cw.deleteConversationAttributes(acct, token, [...CAPI_ATTRIBUTES.map((d) => d.key), SENT_ATTR]); } catch { attrs = false; }
+    if (!attrs) throw fail('atributos');
+    this.log.info('CAPI desactivada', { accountId: acct });
+    return this._capiView(await this.cw.conversationAttributeKeys(acct, token) || new Set(AD_ATTRIBUTES.map((d) => d.key)), acct);
   }
 
   /** Anuncios de Meta: crea los atributos del anuncio que falten (sin tocar CAPI). */

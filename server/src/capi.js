@@ -78,6 +78,15 @@ class CapiStore {
     };
   }
 
+  /** Borra la conexión con Meta de la cuenta y persiste el archivo. Sin registro, no hace nada. */
+  delete(accountId) {
+    const k = String(accountId);
+    if (!(k in this.data)) return false;
+    delete this.data[k];
+    this._save();
+    return true;
+  }
+
   /** Guarda; metaToken vacío conserva el anterior. Devuelve el registro guardado. */
   set(accountId, fields) {
     if (!this.ready) throw new Error('CAPI_SECRET no configurado');

@@ -135,6 +135,46 @@ class ChatwootClient {
     return ok;
   }
 
+  /**
+   * Borra las definiciones de atributos de conversación con esas claves. Borrar una
+   * definición NO borra los valores guardados en las conversaciones. Las claves que ya
+   * no existen cuentan como éxito (idempotente). Devuelve true si al final no queda ninguna.
+   */
+  async deleteConversationAttributes(accountId, accessToken, keys) {
+    const h = { api_access_token: accessToken };
+    const list = await this._json('GET', `/api/v1/accounts/${accountId}/custom_attribute_definitions?attribute_model=conversation_attribute`, h);
+    if (!list.ok) return false;
+    const defs = (Array.isArray(list.data) ? list.data : [])
+      .filter((d) => d && (d.attribute_model === 'conversation_attribute' || d.attribute_model === 0));
+    let ok = true;
+    for (const key of keys) {
+      const d = defs.find((x) => x.attribute_key === key);
+      if (!d) continue;
+      const r = await this._json('DELETE', `/api/v1/accounts/${accountId}/custom_attribute_definitions/${d.id}`, h);
+      if (!r.ok && r.status !== 404) ok = false;
+    }
+    return ok;
+  }
+
+  /**
+   * Borra los webhooks de la cuenta cuya URL empieza con `prefix` (los que creó
+   * ensureAccountWebhook). Si no hay ninguno, sigue. Devuelve true si no queda ninguno.
+   */
+  async deleteAccountWebhooks(accountId, accessToken, prefix) {
+    const h = { api_access_token: accessToken };
+    const list = await this._json('GET', `/api/v1/accounts/${accountId}/webhooks`, h);
+    if (!list.ok) return false;
+    const hooks = (list.data && list.data.payload && Array.isArray(list.data.payload.webhooks)) ? list.data.payload.webhooks
+      : (Array.isArray(list.data && list.data.payload) ? list.data.payload : []);
+    let ok = true;
+    for (const w of hooks) {
+      if (!w || typeof w.url !== 'string' || !w.url.startsWith(prefix)) continue;
+      const r = await this._json('DELETE', `/api/v1/accounts/${accountId}/webhooks/${w.id}`, h);
+      if (!r.ok && r.status !== 404) ok = false;
+    }
+    return ok;
+  }
+
   /** Nota privada en una conversación. */
   async postPrivateNote(accountId, accessToken, conversationId, content) {
     const r = await this._json('POST', `/api/v1/accounts/${accountId}/conversations/${conversationId}/messages`,

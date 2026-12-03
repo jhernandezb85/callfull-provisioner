@@ -204,6 +204,22 @@ function createApp({ cfg, provisioner, log, capiSender }) {
     res.json(await provisioner.enableCapi(devise, b.accountId));
   }));
 
+  api.post('/account/ads/off', wrap(async (req, res) => {
+    writeLimit(req);
+    const devise = needDevise(req);
+    res.setHeader('Cache-Control', 'no-store');
+    const b = req.body || {};
+    res.json(await provisioner.disableAds(devise, b.accountId));
+  }));
+
+  api.post('/account/capi/off', wrap(async (req, res) => {
+    writeLimit(req);
+    const devise = needDevise(req);
+    res.setHeader('Cache-Control', 'no-store');
+    const b = req.body || {};
+    res.json(await provisioner.disableCapi(devise, b.accountId, `${req.protocol}://${req.get('host')}`));
+  }));
+
   api.post('/account/capi/meta', wrap(async (req, res) => {
     writeLimit(req);
     const devise = needDevise(req);

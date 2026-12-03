@@ -90,10 +90,29 @@ async function mockChatwoot(opts = {}) {
         return send(200, d);
       }
     }
-    // webhooks de la cuenta (solo lo que usa CAPI)
-    if ((m = req.url.match(/^\/api\/v1\/accounts\/(\d+)\/webhooks(?:\/\d+)?$/))) {
+    // borrar una definición (no toca los valores guardados en las conversaciones)
+    if (req.method === 'DELETE' && (m = req.url.match(/^\/api\/v1\/accounts\/(\d+)\/custom_attribute_definitions\/(\d+)$/))) {
       if (req.headers.api_access_token !== USER_TOKEN) return send(401, {});
-      return send(200, req.method === 'GET' ? { payload: { webhooks: [] } } : {});
+      if (state.failAttrDelete && state.failAttrDelete.has(state.attrDefs.find((d) => d.id === Number(m[2]))?.attribute_key)) return send(500, {});
+      const i = state.attrDefs.findIndex((d) => d.id === Number(m[2]) && d.account_id === Number(m[1]));
+      if (i < 0) return send(404, {});
+      state.attrDefs.splice(i, 1);
+      return send(200, {});
+    }
+    // webhooks de la cuenta (solo lo que usa CAPI)
+    if ((m = req.url.match(/^\/api\/v1\/accounts\/(\d+)\/webhooks(?:\/(\d+))?$/))) {
+      if (req.headers.api_access_token !== USER_TOKEN) return send(401, {});
+      state.webhooks = state.webhooks || [];
+      if (req.method === 'GET') return send(200, { payload: { webhooks: state.webhooks } });
+      if (req.method === 'POST') { const w = { id: state.webhooks.length + 1 + (state.hookSeq = (state.hookSeq || 0) + 1) * 100, url: body.webhook.url }; state.webhooks.push(w); return send(200, w); }
+      if (req.method === 'DELETE') {
+        if (state.failHookDelete) return send(500, {});
+        const i = state.webhooks.findIndex((w) => w.id === Number(m[2]));
+        if (i < 0) return send(404, {});
+        state.webhooks.splice(i, 1);
+        return send(200, {});
+      }
+      return send(200, {});
     }
     // Agent Bots de la cuenta (como Chatwoot: el token se entrega a administradores)
     if ((m = req.url.match(/^\/api\/v1\/accounts\/(\d+)\/agent_bots(?:\/(\d+))?$/))) {

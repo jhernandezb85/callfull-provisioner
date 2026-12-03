@@ -246,6 +246,122 @@ test('CAPI: conectar con Meta responde 409 si faltan los atributos requeridos', 
   } finally { await s.close(); }
 });
 
+const attrKeys = (s) => s.cw.state.attrDefs.map((d) => d.attribute_key);
+const addDefs = (s, keys) => { const cw = s.cw.state; for (const k of keys) cw.attrDefs.push({ id: cw.attrDefs.length + 1 + 1000 * cw.attrDefs.length, account_id: 7, attribute_key: k, attribute_model: 'conversation_attribute' }); };
+
+test('capiStatus con CAPI viejo (faltan 3 del anuncio): los crea y devuelve ads true', async () => {
+  const s = await setup();
+  try {
+    addDefs(s, ['ctwa_clid', 'meta_ad_id', 'anuncio_titulo', 'monto']);
+    const r = await s.call('GET', '/account/capi?accountId=7');
+    assert.equal(r.status, 200);
+    assert.equal(r.json.capiReady, true);
+    assert.equal(r.json.ads, true);
+    assert.deepEqual(attrKeys(s).sort(), [...AD_KEYS, 'monto'].sort());
+  } finally { await s.close(); }
+});
+
+test('capiStatus con CAPI viejo: si crear los atributos falla, devuelve la vista sin romper', async () => {
+  const s = await setup();
+  try {
+    addDefs(s, ['ctwa_clid', 'meta_ad_id', 'anuncio_titulo', 'monto']);
+    s.provisioner.ensureAdAttributes = async () => false;
+    const r = await s.call('GET', '/account/capi?accountId=7');
+    assert.equal(r.status, 200);
+    assert.equal(r.json.capiReady, true);
+    assert.equal(r.json.ads, false);
+    assert.equal(attrKeys(s).length, 4);
+  } finally { await s.close(); }
+});
+
+test('Desactivar CAPI: borra conexión, webhook, monto y capi_enviado; no toca el anuncio; idempotente', async () => {
+  const s = await setup({ capi: true });
+  try {
+    const cw = s.cw.state;
+    await s.call('POST', '/account/capi', { body: { accountId: 7 } });
+    let r = await s.call('POST', '/account/capi/meta', { body: { accountId: 7, ...META } });
+    assert.equal(r.status, 200, JSON.stringify(r.json));
+    assert.ok(s.provisioner.capiStore.get(7));
+    assert.equal(cw.webhooks.length, 1);
+    assert.ok(cw.webhooks[0].url.includes('/capi/hook/7/'));
+    cw.webhooks.push({ id: 9999, url: 'https://otro.example.com/hook' }); // ajeno: no se toca
+
+    r = await s.call('POST', '/account/capi/off', { body: { accountId: 7 } });
+    assert.equal(r.status, 200, JSON.stringify(r.json));
+    assert.equal(r.json.capiReady, false);
+    assert.equal(r.json.ads, true, 'los atributos del anuncio no se tocan');
+    assert.equal(r.json.meta.config, null);
+    assert.equal(s.provisioner.capiStore.get(7), null);
+    assert.deepEqual(attrKeys(s), AD_KEYS);
+    assert.deepEqual(cw.webhooks.map((w) => w.id), [9999]);
+
+    // segunda vez: sin errores
+    r = await s.call('POST', '/account/capi/off', { body: { accountId: 7 } });
+    assert.equal(r.status, 200);
+    assert.equal(r.json.capiReady, false);
+    assert.deepEqual(attrKeys(s), AD_KEYS);
+  } finally { await s.close(); }
+});
+
+test('Desactivar CAPI: falla parcial → error, y repetir termina el trabajo', async () => {
+  const s = await setup({ capi: true });
+  try {
+    const cw = s.cw.state;
+    await s.call('POST', '/account/capi', { body: { accountId: 7 } });
+    await s.call('POST', '/account/capi/meta', { body: { accountId: 7, ...META } });
+    // el webhook no se puede borrar
+    cw.failHookDelete = true;
+    let r = await s.call('POST', '/account/capi/off', { body: { accountId: 7 } });
+    assert.equal(r.status, 502);
+    assert.match(r.json.error, /desactivar/);
+    assert.equal((await s.call('GET', '/account/capi?accountId=7')).json.capiReady, true, 'sigue marcada');
+    cw.failHookDelete = false;
+    // los atributos no se pueden borrar
+    cw.failAttrDelete = new Set(['capi_enviado']);
+    r = await s.call('POST', '/account/capi/off', { body: { accountId: 7 } });
+    assert.equal(r.status, 502);
+    assert.equal(cw.webhooks.length, 0);
+    cw.failAttrDelete = null;
+    r = await s.call('POST', '/account/capi/off', { body: { accountId: 7 } });
+    assert.equal(r.status, 200);
+    assert.equal(r.json.capiReady, false);
+    assert.deepEqual(attrKeys(s), AD_KEYS);
+  } finally { await s.close(); }
+});
+
+test('Desactivar anuncios: 409 con CAPI activo; con CAPI apagado borra las 6; idempotente', async () => {
+  const s = await setup();
+  try {
+    await s.call('POST', '/account/capi', { body: { accountId: 7 } });
+    let r = await s.call('POST', '/account/ads/off', { body: { accountId: 7 } });
+    assert.equal(r.status, 409);
+    assert.match(r.json.error, /necesita los anuncios activos/);
+    assert.equal(attrKeys(s).length, 7);
+    await s.call('POST', '/account/capi/off', { body: { accountId: 7 } });
+    r = await s.call('POST', '/account/ads/off', { body: { accountId: 7 } });
+    assert.equal(r.status, 200);
+    assert.equal(r.json.ads, false);
+    assert.deepEqual(attrKeys(s), []);
+    r = await s.call('POST', '/account/ads/off', { body: { accountId: 7 } });
+    assert.equal(r.status, 200);
+    // falla de Chatwoot → 502
+    await s.call('POST', '/account/ads', { body: { accountId: 7 } });
+    s.cw.state.failAttrDelete = new Set(['anuncio_origen']);
+    assert.equal((await s.call('POST', '/account/ads/off', { body: { accountId: 7 } })).status, 502);
+  } finally { await s.close(); }
+});
+
+test('deleteConversationAttributes: borra por clave y salta las que no existen', async () => {
+  const s = await setup();
+  try {
+    addDefs(s, ['ctwa_clid', 'monto', 'otra']);
+    assert.equal(await s.provisioner.cw.deleteConversationAttributes(7, USER_TOKEN, ['monto', 'no_existe', 'capi_enviado']), true);
+    assert.deepEqual(attrKeys(s), ['ctwa_clid', 'otra']);
+    s.cw.state.failAttrs = true;
+    assert.equal(await s.provisioner.cw.deleteConversationAttributes(7, USER_TOKEN, ['otra']), false);
+  } finally { await s.close(); }
+});
+
 test('bandeja que no es de AstraCalls → 404 claro', async () => {
   const s = await setup();
   try {
