@@ -528,7 +528,7 @@ test('Integraciones: desmarcar CAPI pide confirmación; Cancelar no cambia nada;
   let md = d.querySelector('.astra-md');
   untick(dom, md.querySelector('#astra-capi-acct'));
   assert.equal(md.querySelector('#astra-capi-acct').checked, true, 'sigue marcada hasta confirmar');
-  assert.match(md.textContent, /Se dejará de avisar las ventas a Meta\. Lo que ya está guardado en las conversaciones \(monto, venta enviada\) no se borra\./);
+  assert.match(md.textContent, /Se dejará de avisar las ventas a Meta y se borrará la conexión \(conjunto de datos y token\)\. Para volver a activarla tendrás que pegar el token otra vez\. Lo que ya está guardado en las conversaciones \(monto, venta enviada\) no se borra\./);
   assert.ok(findBtn(md, 'Desactivar') && findBtn(md, 'Cancelar'));
   findBtn(md, 'Cancelar').click();
   assert.doesNotMatch(md.textContent, /Se dejará de avisar/);

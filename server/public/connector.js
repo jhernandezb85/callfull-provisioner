@@ -1371,7 +1371,7 @@
     var capiSt = el('span', { class: 'astra-h' });
     var capiBox = el('div');
     if (d.capiReady) {
-      confirmOnUncheck(capiCk, '/account/capi/off', 'Se dejará de avisar las ventas a Meta. Lo que ya está guardado en las conversaciones (monto, venta enviada) no se borra.', capiBox, capiSt);
+      confirmOnUncheck(capiCk, '/account/capi/off', 'Se dejará de avisar las ventas a Meta y se borrará la conexión (conjunto de datos y token). Para volver a activarla tendrás que pegar el token otra vez. Lo que ya está guardado en las conversaciones (monto, venta enviada) no se borra.', capiBox, capiSt);
     } else {
       applyOnCheck(capiCk, '/account/capi', capiSt);
     }
