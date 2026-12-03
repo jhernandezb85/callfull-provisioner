@@ -285,9 +285,15 @@ class CapiSender {
       }
       const d = new Date(this.now());
       const date = `${String(d.getUTCDate()).padStart(2, '0')}/${String(d.getUTCMonth() + 1).padStart(2, '0')}/${d.getUTCFullYear()}`;
-      const lines = sendable.map((w) => `${w.def.event} · ${date}` + (w.def.amount ? ` · ${amount} ${cfg.currency}` : '') + (testing ? ' · prueba' : ''));
-      const stamp = (sentLog ? sentLog.replace(/\s+$/, '') + '\n' : '') + lines.join('\n');
-      const ok = await this.cw.mergeConversationAttributes(accountId, cfg.cwToken, convId, attrs, { [SENT_ATTR]: stamp }).catch(() => false);
+      const lines = sendable.map((w) => ({ event: w.def.event, text: `${w.def.event} · ${date}` + (w.def.amount ? ` · ${amount} ${cfg.currency}` : '') + (testing ? ' · prueba' : '') }));
+      // se arma sobre el valor ACTUAL de la conversación (el del webhook puede venir atrasado)
+      const stamp = (base) => {
+        const cur = typeof base[SENT_ATTR] === 'string' ? base[SENT_ATTR] : (base[SENT_ATTR] ? String(base[SENT_ATTR]) : '');
+        const have = sentEvents(cur);
+        const add = lines.filter((l) => !have.has(l.event)).map((l) => l.text);
+        return { [SENT_ATTR]: (cur ? cur.replace(/\s+$/, '') + (add.length ? '\n' : '') : '') + add.join('\n') };
+      };
+      const ok = await this.cw.mergeConversationAttributes(accountId, cfg.cwToken, convId, attrs, stamp).catch(() => false);
       if (!ok) this.log.warn('capi: aviso enviado pero no se pudo marcar capi_enviado', { accountId: Number(accountId), conversationId: convId });
       for (const w of sendable) this.recent.set(keyOf(w), this.now());
       for (const [k, t] of this.recent) if (this.now() - t > 2 * 60 * 1000) this.recent.delete(k);

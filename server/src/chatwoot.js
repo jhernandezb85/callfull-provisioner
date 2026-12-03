@@ -215,7 +215,9 @@ class ChatwootClient {
   /**
    * Agrega atributos a la conversación conservando los que ya tiene (el endpoint
    * de Chatwoot reemplaza el conjunto entero). `current` son los atributos
-   * actuales (del webhook); se releen de la API si se puede.
+   * actuales (del webhook); se releen de la API si se puede. `add` puede ser una función
+   * que recibe los atributos vigentes y devuelve lo que se agrega (así se arma sobre el valor
+   * actual y no sobre uno atrasado).
    */
   async mergeConversationAttributes(accountId, accessToken, conversationId, current, add) {
     const h = { api_access_token: accessToken };
@@ -223,7 +225,7 @@ class ChatwootClient {
     const cur = await this._json('GET', `/api/v1/accounts/${accountId}/conversations/${conversationId}`, h);
     if (cur.ok && cur.data && cur.data.custom_attributes && typeof cur.data.custom_attributes === 'object') base = cur.data.custom_attributes;
     const r = await this._json('POST', `/api/v1/accounts/${accountId}/conversations/${conversationId}/custom_attributes`, h,
-      { custom_attributes: { ...base, ...add } });
+      { custom_attributes: { ...base, ...(typeof add === 'function' ? add(base) : add) } });
     return r.ok;
   }
 

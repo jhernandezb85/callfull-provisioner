@@ -59,16 +59,23 @@ function setup({ metaOk = true } = {}) {
   const sent = [];
   const notes = [];
   const marks = [];
+  const live = {};
   const fetch = async (url, opts) => {
     sent.push({ url, body: JSON.parse(opts.body), auth: opts.headers.Authorization });
     return { ok: metaOk, json: async () => (metaOk ? { events_received: 1 } : { error: { message: 'Invalid token' } }) };
   };
   const cw = {
     postPrivateNote: async (...a) => { notes.push(a); return true; },
-    mergeConversationAttributes: async (...a) => { marks.push(a); return true; },
+    // como el cliente real: `add` puede ser función de los atributos vigentes (`live`, por defecto los del webhook)
+    mergeConversationAttributes: async (acct, tok, conv, cur, add) => {
+      const base = live.attrs || cur;
+      const extra = typeof add === 'function' ? add(base) : add;
+      marks.push([acct, tok, conv, cur, extra]);
+      return true;
+    },
   };
   const sender = new CapiSender({ store: st, cw, log: silent, fetch, now: () => Date.UTC(2026, 10, 24, 18, 0, 0) });
-  return { sender, rec, sent, notes, marks };
+  return { sender, rec, sent, notes, marks, live };
 }
 
 const hook = (over = {}) => ({
@@ -147,6 +154,17 @@ test('purchase sin monto: sale el resto, nota única, y el evento no se marca', 
   assert.equal(await sender.handle(1, rec.hookSecret, filled), 'sent');
   assert.deepEqual(sent[1].body.data.map((e) => e.event_name), ['Purchase']);
   assert.equal(marks[1][4].capi_enviado, 'QualifiedLead · 24/11/2026\nPurchase · 24/11/2026 · 900 PEN');
+});
+
+test('webhook atrasado: capi_enviado se arma sobre el valor actual y no pierde líneas', async () => {
+  const { sender, rec, sent, marks, live } = setup();
+  // la conversación real ya tiene QualifiedLead; el webhook trae atributos de antes
+  live.attrs = { ctwa_clid: 'x', monto: 10, capi_enviado: 'QualifiedLead · 24/11/2026' };
+  const stale = hook({ labels: ['qualifiedlead', 'purchase'], custom_attributes: { ctwa_clid: 'x', monto: 10 } });
+  assert.equal(await sender.handle(1, rec.hookSecret, stale), 'sent');
+  assert.deepEqual(sent[0].body.data.map((e) => e.event_name), ['QualifiedLead', 'Purchase']);
+  // el valor actual ya tenía QualifiedLead: solo se agrega Purchase, sin duplicar
+  assert.equal(marks[0][4].capi_enviado, 'QualifiedLead · 24/11/2026\nPurchase · 24/11/2026 · 10 PEN');
 });
 
 test('evento ya enviado no se repite; los otros sí', async () => {
