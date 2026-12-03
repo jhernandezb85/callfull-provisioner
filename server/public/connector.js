@@ -281,8 +281,9 @@
   ];
   var ARCHIVE_HINT = 'Funciona en los dos sentidos: resolver en el CRM archiva el chat en WhatsApp. Desarchivar en WhatsApp o reabrir en el CRM vuelve a abrirlo en ambos lados.';
   var CONV_HINT = 'Usa "Pendientes" solo si conectaste un asistente de Captain a esta bandeja; si no, nadie las verá como abiertas. Cuando el Captain transfiere la conversación o escribes desde el celular, pasa a abierta. El historial importado siempre entra como resuelto.';
-  var ADS_HINT = 'Guarda en cada conversación el anuncio por el que llegó el cliente (título, texto, enlace e ID), para que tu asistente de IA y tu equipo lo vean.';
+  var ADS_HINT = 'Guarda en cada conversación el anuncio por el que llegó el contacto (título, texto, enlace e ID), para que tu asistente de IA y tu equipo lo vean.';
   var META_TITLE = 'Integración Meta Ads';
+  var ADS_LABEL = 'Recibir datos de anuncios de Meta';
   var READ_HINT = 'Marca como leído todo lo que llega, aunque nadie lo haya visto. Si lo dejas apagado, los mensajes se marcan como leídos cuando alguien responde desde el CRM.';
   var ONLINE_HINT = 'El número aparece "en línea" todo el tiempo. Ojo: mientras está encendido, el celular deja de recibir notificaciones de WhatsApp.';
   var MIRROR_HINT ='Aparecen como notas privadas, para que tu equipo vea lo que envían tus automatizaciones sin abrir conversaciones pendientes.';
@@ -427,19 +428,25 @@
     mirror.checked = prev.mirrorApi === true;
     var hist = el('input', { type: 'checkbox', id: 'astra-hist' });
     hist.checked = prev.importHistory === true;
-    // ayuda solo si la cuenta no tiene los anuncios activos (si la consulta falla, nada)
-    var adsNote = el('div', { class: 'astra-h', style: 'display:none' });
+    // anuncios de Meta: atributos de la cuenta (se crean al conectar). Si ya existen, activado y bloqueado.
+    var ads = el('input', { type: 'checkbox', id: 'astra-ads' });
+    ads.checked = prev.metaAds === true;
     var accAds = modal.accountId;
-    api('GET', '/account/capi?accountId=' + accAds).then(function (d) {
-      if (!modal || modal.accountId !== accAds || !d || d.ads !== false) return;
-      var link = el('a', { href: '/app/accounts/' + accAds + '/settings/integrations', text: 'Integraciones' });
+    var adsNote = el('div', { class: 'astra-h astra-ind' });
+    function setAdsNote(prefix) {
+      var link = el('a', { href: '/app/accounts/' + accAds + '/settings/integrations', text: 'Integraciones → ' + META_TITLE });
       link.addEventListener('click', function () { closeModal(); });
       adsNote.textContent = '';
-      ['Si este número recibe clientes desde anuncios de Meta Ads, activa la ' + META_TITLE + ' en ', link, '.'].forEach(function (n) {
+      [prefix + 'La API de conversiones (CAPI) se configura en ', link, '.'].forEach(function (n) {
         adsNote.appendChild(typeof n === 'string' ? document.createTextNode(n) : n);
       });
-      adsNote.style.display = '';
-    }, function () { /* sin permiso o sin red: no se muestra nada */ });
+    }
+    setAdsNote('Activa esta opción si este número se utiliza para recibir anuncios desde Meta Ads. ');
+    api('GET', '/account/capi?accountId=' + accAds).then(function (d) {
+      if (!modal || modal.accountId !== accAds || !d || !d.ads) return;
+      ads.checked = true; ads.disabled = true;
+      setAdsNote('Ya activado en esta cuenta. ');
+    }, function () { /* sin permiso o sin red: la casilla sigue disponible */ });
     var histDays = daysSelect('astra-hist-days', prev.importHistoryDays || 30);
     histDays.disabled = !hist.checked;
     var err = el('div', { class: 'astra-err', style: 'display:none' });
@@ -600,6 +607,7 @@
       start({
         name: n, phone: digits, record: rec.checked, method: method,
         mirrorApi: mirror.checked, importHistory: !useExisting && hist.checked, importHistoryDays: Number(histDays.value),
+        metaAds: ads.checked && !ads.disabled,
         existingInboxId: exId || null,
         recoverSessionId: recId || null,
         lockExisting: locked
@@ -618,6 +626,7 @@
       el('label', { class: 'astra-ck' }, [rec, 'Grabar llamadas']),
       el('label', { class: 'astra-ck' }, [mirror, 'Mostrar en el CRM los mensajes enviados por API (ej. n8n)']),
       el('div', { class: 'astra-h astra-ind', text: MIRROR_HINT }),
+      el('label', { class: 'astra-ck' }, [ads, ADS_LABEL]),
       adsNote,
       histBox,
       histOff,
@@ -648,7 +657,7 @@
     renderLoading('Creando la conexión…');
     api('POST', '/provision', {
       accountId: modal.accountId, inboxName: form.name, phone: form.phone, record: form.record, method: form.method,
-      mirrorApi: !!form.mirrorApi, importHistory: !!form.importHistory, importHistoryDays: form.importHistoryDays || 30,
+      mirrorApi: !!form.mirrorApi, metaAds: form.metaAds === true, importHistory: !!form.importHistory, importHistoryDays: form.importHistoryDays || 30,
       existingInboxId: form.existingInboxId || undefined,
       recoverSessionId: form.recoverSessionId || undefined
     })
@@ -727,6 +736,7 @@
     setBox([
       el('div', { class: 'astra-ok', text: '✅' }),
       el('h2', { text: '¡Listo!', style: 'text-align:center' }),
+      st.warning ? el('div', { class: 'astra-warn', text: st.warning }) : null,
       el('p', { text: st.connectedPhone ? 'El número +' + st.connectedPhone + ' quedó conectado a tu CRM.' : 'Tu WhatsApp quedó conectado a tu CRM.', style: 'text-align:center' }),
       el('div', { class: 'astra-row', style: 'justify-content:center' }, [el('button', { class: 'astra-b astra-pri', type: 'button', text: 'Ir a la bandeja', onclick: function () { clearTimeout(timer); window.location.assign(target); } })])
     ], false);
@@ -1173,7 +1183,7 @@
   var capiState = { acct: 0, status: '', data: null };
   var CAPI_ICON = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="28" height="28" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
     '<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5"/><circle cx="12" cy="12" r="1.5"/><path d="M15.5 8.5L21 3M18 3h3v3"/></svg>';
-  var CAPI_DESC = 'Guarda en cada conversación el anuncio de Facebook o Instagram por el que llegó el cliente, para avisarle a Meta quién compró y que tus anuncios busquen más clientes así.';
+  var CAPI_DESC = 'Guarda en cada conversación el anuncio de Facebook o Instagram por el que llegó el contacto, para avisarle a Meta quién compró y que tus anuncios busquen más clientes así.';
 
   function findIntegrationsGrid() {
     var imgs = document.querySelectorAll('img[src*="/dashboard/images/integrations/"]');
@@ -1330,7 +1340,7 @@
 
     var nodes = [
       el('h2', { text: META_TITLE }),
-      el('label', { class: 'astra-ck' }, [adsCk, 'Activar anuncios ', adsSt]),
+      el('label', { class: 'astra-ck' }, [adsCk, ADS_LABEL + ' ', adsSt]),
       el('div', { class: 'astra-h astra-ind', text: adsNote }),
       list,
       el('label', { class: 'astra-ck', style: 'margin-top:14px' }, [capiCk, 'Activar API de conversiones (CAPI) ', capiSt]),

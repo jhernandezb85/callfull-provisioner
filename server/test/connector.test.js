@@ -398,7 +398,7 @@ test('flujo completo con cookie devise: envía headers, muestra QR y luego ¡Lis
   const body = JSON.parse(seen[0].body);
   assert.deepEqual(body, {
     accountId: 7, inboxName: 'Ventas', phone: '525512345678', record: true, method: 'qr',
-    mirrorApi: false, importHistory: false, importHistoryDays: 30,
+    mirrorApi: false, metaAds: false, importHistory: false, importHistoryDays: 30,
   });
   assert.ok(d.querySelector('.astra-qr svg'), 'QR renderizado');
   assert.match(d.querySelector('.astra-md').textContent, /Dispositivos vinculados/);
@@ -450,7 +450,7 @@ test('Integraciones: tarjeta "Integración Meta Ads" con dos casillas; anuncios 
   assert.match(md.querySelector('h2').textContent, /Integración Meta Ads/);
   assert.match(md.textContent, /Click ID/);
   assert.equal(md.querySelectorAll('input[type=checkbox]').length, 2);
-  assert.match(md.querySelector('#astra-ads-acct').closest('label').textContent, /Activar anuncios/);
+  assert.match(md.querySelector('#astra-ads-acct').closest('label').textContent, /Recibir datos de anuncios de Meta/);
   assert.match(md.querySelector('#astra-capi-acct').closest('label').textContent, /Activar API de conversiones \(CAPI\)/);
   assert.equal(md.querySelector('#astra-ads-acct').checked, false);
   assert.equal(md.querySelector('#astra-capi-acct').checked, false, 'desmarcadas por defecto');
@@ -509,7 +509,7 @@ test('Integraciones: si falla al activar, la casilla se desmarca y se muestra el
   assert.match(d.querySelector('.astra-err').textContent, /Chatwoot no responde/);
 });
 
-test('el formulario de nueva bandeja: sin casilla; si no hay anuncios activos, línea con enlace a Integraciones', async () => {
+test('el formulario de nueva bandeja: casilla desmarcada por defecto, con enlace a Integraciones, y se envía marcada', async () => {
   const dom = boot('https://crm.example.com/app/accounts/7/settings/inboxes/new', PAGE, COOKIE);
   await tick();
   const calls = mockApi(dom, { 'POST /provision': () => [500, { error: 'x' }], 'GET /account/capi': () => [200, ADS_OFF] });
@@ -517,30 +517,69 @@ test('el formulario de nueva bandeja: sin casilla; si no hay anuncios activos, l
   d.querySelector('[data-astra-card]').click();
   await tick(50);
   const md = d.querySelector('.astra-md');
-  assert.equal(d.getElementById('astra-ads'), null, 'sin casilla en la bandeja');
-  assert.match(md.textContent, /Si este número recibe clientes desde anuncios de Meta Ads, activa la Integración Meta Ads en Integraciones\./);
-  const link = [...md.querySelectorAll('a')].find((a) => a.textContent === 'Integraciones');
+  const ads = d.getElementById('astra-ads');
+  assert.equal(ads.checked, false);
+  assert.equal(ads.disabled, false);
+  assert.match(ads.closest('label').textContent, /Recibir datos de anuncios de Meta/);
+  assert.match(md.textContent, /Activa esta opción si este número se utiliza para recibir anuncios desde Meta Ads\. La API de conversiones \(CAPI\) se configura en Integraciones → Integración Meta Ads\./);
+  const link = [...md.querySelectorAll('a')].find((a) => a.textContent === 'Integraciones → Integración Meta Ads');
   assert.equal(link.getAttribute('href'), '/app/accounts/7/settings/integrations');
+  assert.doesNotMatch(md.textContent, /cliente.*anuncio|anuncio.*cliente/);
   d.getElementById('astra-phone').value = '5215512345678';
+  ads.checked = true;
   findBtn(md, 'Conectar').click();
   await tick(80);
-  assert.equal('metaAds' in calls.find((c) => c.key === 'POST /provision').body, false);
+  assert.equal(calls.find((c) => c.key === 'POST /provision').body.metaAds, true);
   dom.window.close();
 });
 
-test('el formulario: si los anuncios ya están activos, o la consulta falla, no se muestra nada', async () => {
-  for (const route of [() => [200, ADS_ON], () => [500, { error: 'x' }]]) {
-    const dom = boot('https://crm.example.com/app/accounts/7/settings/inboxes/new', PAGE, COOKIE);
-    await tick();
-    mockApi(dom, { 'GET /account/capi': route });
-    const d = dom.window.document;
-    d.querySelector('[data-astra-card]').click();
-    await tick(50);
-    const md = d.querySelector('.astra-md');
-    assert.doesNotMatch(md.textContent, /anuncios de Meta/);
-    assert.equal([...md.querySelectorAll('a')].some((a) => a.textContent === 'Integraciones'), false);
-    dom.window.close();
-  }
+test('el formulario: si los anuncios ya están activos, casilla marcada y bloqueada y no se envía', async () => {
+  const dom = boot('https://crm.example.com/app/accounts/7/settings/inboxes/new', PAGE, COOKIE);
+  await tick();
+  const calls = mockApi(dom, { 'POST /provision': () => [500, { error: 'x' }], 'GET /account/capi': () => [200, ADS_ON] });
+  const d = dom.window.document;
+  d.querySelector('[data-astra-card]').click();
+  await tick(50);
+  const md = d.querySelector('.astra-md');
+  const ads = d.getElementById('astra-ads');
+  assert.equal(ads.checked, true);
+  assert.equal(ads.disabled, true);
+  assert.match(md.textContent, /Ya activado en esta cuenta\. La API de conversiones \(CAPI\) se configura en Integraciones → Integración Meta Ads\./);
+  assert.ok([...md.querySelectorAll('a')].some((a) => a.getAttribute('href') === '/app/accounts/7/settings/integrations'));
+  d.getElementById('astra-phone').value = '5215512345678';
+  findBtn(md, 'Conectar').click();
+  await tick(80);
+  assert.equal(calls.find((c) => c.key === 'POST /provision').body.metaAds, false);
+  dom.window.close();
+});
+
+test('el formulario: si falla la consulta del estado, la casilla sigue disponible', async () => {
+  const dom = boot('https://crm.example.com/app/accounts/7/settings/inboxes/new', PAGE, COOKIE);
+  await tick();
+  mockApi(dom, { 'GET /account/capi': () => [500, { error: 'x' }] });
+  const d = dom.window.document;
+  d.querySelector('[data-astra-card]').click();
+  await tick(50);
+  assert.equal(d.getElementById('astra-ads').disabled, false);
+  assert.equal(d.getElementById('astra-ads').checked, false);
+  dom.window.close();
+});
+
+test('al terminar, si no se pudieron crear los atributos del anuncio, se muestra el aviso', async () => {
+  const dom = boot('https://crm.example.com/app/accounts/7/settings/inboxes/new', PAGE, COOKIE);
+  await tick();
+  mockApi(dom, {
+    'POST /provision': () => [201, { provisionId: 'P1' }],
+    'GET /provision/P1/status': () => [200, { state: 'connected', connectedPhone: '5215512345678', inboxId: 55, accountId: 7, warning: 'La bandeja quedó lista, pero no se pudieron crear los atributos del anuncio. Puedes activarlos en Integraciones → Integración Meta Ads.' }],
+  });
+  const d = dom.window.document;
+  d.querySelector('[data-astra-card]').click();
+  d.getElementById('astra-phone').value = '5215512345678';
+  findBtn(d.querySelector('.astra-md'), 'Conectar').click();
+  await tick(200);
+  assert.match(d.querySelector('.astra-md').textContent, /¡Listo!/);
+  assert.match(d.querySelector('.astra-md').textContent, /no se pudieron crear los atributos del anuncio/);
+  dom.window.close();
 });
 
 test('Integraciones: si no es administrador no aparece la tarjeta', async () => {

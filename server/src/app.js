@@ -121,6 +121,7 @@ function createApp({ cfg, provisioner, log, capiSender }) {
       deviceMode: typeof b.deviceMode === 'string' ? b.deviceMode : undefined,
       existingInboxId: b.existingInboxId,
       recoverSessionId: b.recoverSessionId,
+      metaAds: b.metaAds === true,
     });
     res.status(201).json(out);
   }));
