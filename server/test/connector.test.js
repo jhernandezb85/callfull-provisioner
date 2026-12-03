@@ -490,6 +490,9 @@ test('Integraciones: CAPI activa también los anuncios y deja las dos bloqueadas
   }
   assert.match(md.textContent, /La API de conversiones necesita los anuncios activos/);
   assert.match(md.textContent, /Conexión con Meta/);
+  assert.match(md.textContent, /Falta conectar con Meta: todavía no se envía nada/);
+  assert.ok(md.querySelector('input[type=password]'), 'campos de conexión en el mismo modal, sin reabrir');
+  assert.ok(findBtn(md, 'Conectar con Meta'));
 });
 
 test('Integraciones: si falla al activar, la casilla se desmarca y se muestra el error', async () => {

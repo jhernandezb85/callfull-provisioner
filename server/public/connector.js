@@ -1368,6 +1368,8 @@
     var status = el('div', { class: 'astra-h' });
     if (c.datasetId) {
       status.textContent = '✅ Conectado' + (c.datasetName ? ' a "' + c.datasetName + '"' : '') + (c.testEventCode ? ' · en modo prueba' : '') + '.';
+    } else {
+      status.textContent = '⚠️ Falta conectar con Meta: todavía no se envía nada.';
     }
     var mErr = el('div', { class: 'astra-err', style: 'display:none' });
     var save = el('button', { class: 'astra-b astra-pri', type: 'button', text: c.datasetId ? 'Guardar conexión' : 'Conectar con Meta' });
