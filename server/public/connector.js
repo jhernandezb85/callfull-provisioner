@@ -1301,7 +1301,7 @@
     var adAttrs = attrs.filter(function (a) { return a.key !== 'monto'; });
     var close = el('button', { class: 'astra-b', type: 'button', text: 'Cerrar', onclick: closeModal });
 
-    // cada casilla aplica su cambio al marcarla; si falla, se desmarca y se muestra el error
+    // marcar aplica el cambio; si falla, se desmarca y se muestra el error
     function applyOnCheck(ck, path, status) {
       ck.addEventListener('change', function () {
         if (!ck.checked) return;
@@ -1318,15 +1318,48 @@
         });
       });
     }
-    var done = ' Para desactivarlo, borra los atributos "Anuncio · …" en Ajustes → Atributos personalizados.';
+    // desmarcar una casilla activa no cambia nada todavía: abre la confirmación en la misma tarjeta
+    function confirmOnUncheck(ck, path, text, box, status) {
+      ck.addEventListener('change', function () {
+        if (ck.checked) return;
+        ck.checked = true; err.style.display = 'none';
+        while (box.firstChild) box.removeChild(box.firstChild);
+        var yes = el('button', { class: 'astra-b astra-pri', type: 'button', text: 'Desactivar' });
+        var no = el('button', { class: 'astra-b', type: 'button', text: 'Cancelar' });
+        no.addEventListener('click', function () { while (box.firstChild) box.removeChild(box.firstChild); });
+        yes.addEventListener('click', function () {
+          yes.disabled = true; no.disabled = true; ck.disabled = true; close.disabled = true;
+          status.textContent = 'Desactivando…'; err.style.display = 'none';
+          modal.canEsc = false;
+          api('POST', path, { accountId: modal.accountId }).then(function (r) {
+            capiState.data = r; removeCapiCards(); schedule();
+            if (modal) { modal.canEsc = true; renderCapi(r); }
+          }, function (e) {
+            if (!modal) return;
+            modal.canEsc = true;
+            yes.disabled = false; no.disabled = false; ck.disabled = false; close.disabled = false; status.textContent = '';
+            err.textContent = e.message; err.style.display = '';
+          });
+        });
+        box.appendChild(el('div', { class: 'astra-h astra-ind', style: 'margin-top:6px', text: text }));
+        box.appendChild(el('div', { class: 'astra-row astra-ind', style: 'margin-top:8px;justify-content:flex-start' }, [yes, no]));
+      });
+    }
 
     // ---- casilla 1: anuncios (no activa CAPI) ----
+    // Con CAPI activo no se puede desactivar. Si llega CAPI activo con atributos del anuncio
+    // incompletos, la casilla sigue marcable para crear los que faltan.
     var adsCk = el('input', { type: 'checkbox', id: 'astra-ads-acct' });
-    adsCk.checked = !!d.ads; adsCk.disabled = !!d.ads;
+    adsCk.checked = !!d.ads; adsCk.disabled = !!(d.ads && d.capiReady);
     var adsSt = el('span', { class: 'astra-h' });
-    applyOnCheck(adsCk, '/account/ads', adsSt);
-    var adsNote = d.capiReady ? 'La API de conversiones necesita los anuncios activos.'
-      : (d.ads ? 'Activado.' + done : ADS_HINT);
+    var adsBox = el('div');
+    if (d.ads && !d.capiReady) {
+      confirmOnUncheck(adsCk, '/account/ads/off', 'Las conversaciones nuevas no guardarán los datos del anuncio. Lo que ya está guardado no se borra. Puede tardar unos minutos.', adsBox, adsSt);
+    } else {
+      applyOnCheck(adsCk, '/account/ads', adsSt);
+    }
+    var adsNote = d.ads ? (d.capiReady ? 'La API de conversiones necesita los anuncios activos.' : 'Activado.')
+      : (d.capiReady ? 'Faltan atributos del anuncio: marca la casilla para crearlos.' : ADS_HINT);
     var list = el('ul', { style: 'margin:8px 0 0;padding-left:20px;color:var(--a-mut)' });
     adAttrs.forEach(function (a) {
       list.appendChild(el('li', null, [a.name + ' ', el('code', { text: a.key }), a.present ? ' ✓' : '']));
@@ -1334,19 +1367,26 @@
 
     // ---- casilla 2: CAPI (activa también los anuncios) ----
     var capiCk = el('input', { type: 'checkbox', id: 'astra-capi-acct' });
-    capiCk.checked = !!d.capiReady; capiCk.disabled = !!d.capiReady;
+    capiCk.checked = !!d.capiReady;
     var capiSt = el('span', { class: 'astra-h' });
-    applyOnCheck(capiCk, '/account/capi', capiSt);
+    var capiBox = el('div');
+    if (d.capiReady) {
+      confirmOnUncheck(capiCk, '/account/capi/off', 'Se dejará de avisar las ventas a Meta. Lo que ya está guardado en las conversaciones (monto, venta enviada) no se borra.', capiBox, capiSt);
+    } else {
+      applyOnCheck(capiCk, '/account/capi', capiSt);
+    }
 
     var nodes = [
       el('h2', { text: META_TITLE }),
       el('label', { class: 'astra-ck' }, [adsCk, ADS_LABEL + ' ', adsSt]),
       el('div', { class: 'astra-h astra-ind', text: adsNote }),
+      adsBox,
       list,
       el('label', { class: 'astra-ck', style: 'margin-top:14px' }, [capiCk, 'Activar API de conversiones (CAPI) ', capiSt]),
       el('div', { class: 'astra-h astra-ind', text: d.capiReady
         ? 'Activado. Se le avisa a Meta qué clientes compraron. El monto lo pone tu equipo cuando cierra la venta.'
-        : 'Le avisa a Meta qué clientes compraron, para que tus anuncios busquen más clientes como esos. Crea lo que haga falta: los atributos del anuncio (si aún no están) y Monto de la venta.' })
+        : 'Le avisa a Meta qué clientes compraron, para que tus anuncios busquen más clientes como esos. Crea lo que haga falta: los atributos del anuncio (si aún no están) y Monto de la venta.' }),
+      capiBox
     ];
     if (d.capiReady) metaSection(d).forEach(function (n) { nodes.push(n); });
     nodes.push(err);

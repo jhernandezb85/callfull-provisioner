@@ -462,14 +462,14 @@ test('Integraciones: tarjeta "Integración Meta Ads" con dos casillas; anuncios 
   assert.equal(calls.filter((c) => c.key === 'POST /account/capi').length, 0);
   md = d.querySelector('.astra-md');
   assert.equal(md.querySelector('#astra-ads-acct').checked, true);
-  assert.equal(md.querySelector('#astra-ads-acct').disabled, true);
-  assert.match(md.textContent, /borra los atributos/);
+  assert.equal(md.querySelector('#astra-ads-acct').disabled, false, 'ya se puede desmarcar (con confirmación)');
+  assert.doesNotMatch(md.textContent, /borra los atributos/);
   assert.equal(md.querySelector('#astra-capi-acct').checked, false, 'anuncios no activa CAPI');
   assert.equal(md.querySelector('#astra-capi-acct').disabled, false);
   assert.match(d.querySelector('[data-astra-capi="1"]').textContent, /Activado/, 'la tarjeta cambia de estado');
 });
 
-test('Integraciones: CAPI activa también los anuncios y deja las dos bloqueadas', async () => {
+test('Integraciones: CAPI activa también los anuncios y deja los anuncios bloqueados', async () => {
   const dom = boot('https://crm.example.com/app/accounts/1/settings/integrations', INTEGRATIONS_PAGE, COOKIE);
   const calls = mockApi(dom, {
     'GET /account/capi': () => [200, ADS_OFF],
@@ -484,15 +484,90 @@ test('Integraciones: CAPI activa también los anuncios y deja las dos bloqueadas
   assert.ok(calls.some((c) => c.key === 'POST /account/capi' && c.body.accountId === 1));
   assert.equal(calls.filter((c) => c.key === 'POST /account/ads').length, 0);
   const md = d.querySelector('.astra-md');
-  for (const id of ['#astra-ads-acct', '#astra-capi-acct']) {
-    assert.equal(md.querySelector(id).checked, true, id);
-    assert.equal(md.querySelector(id).disabled, true, id);
-  }
+  for (const id of ['#astra-ads-acct', '#astra-capi-acct']) assert.equal(md.querySelector(id).checked, true, id);
+  assert.equal(md.querySelector('#astra-ads-acct').disabled, true, 'anuncios bloqueada con CAPI activo');
+  assert.equal(md.querySelector('#astra-capi-acct').disabled, false, 'CAPI se puede desmarcar (con confirmación)');
   assert.match(md.textContent, /La API de conversiones necesita los anuncios activos/);
   assert.match(md.textContent, /Conexión con Meta/);
   assert.match(md.textContent, /Falta conectar con Meta: todavía no se envía nada/);
   assert.ok(md.querySelector('input[type=password]'), 'campos de conexión en el mismo modal, sin reabrir');
   assert.ok(findBtn(md, 'Conectar con Meta'));
+});
+
+const untick = (dom, ck) => { ck.checked = false; ck.dispatchEvent(new dom.window.Event('change')); };
+const CAPI_OLD = { ads: false, capiReady: true, attributes: ADS_OFF.attributes.map((a) => ({ ...a, present: a.key !== 'anuncio_titulo' })), meta: { available: true, config: null } };
+
+test('Integraciones: CAPI activo con anuncios incompletos → la casilla de anuncios se puede marcar', async () => {
+  const dom = boot('https://crm.example.com/app/accounts/1/settings/integrations', INTEGRATIONS_PAGE, COOKIE);
+  const calls = mockApi(dom, { 'GET /account/capi': () => [200, CAPI_OLD], 'POST /account/ads': () => [200, CAPI_READY] });
+  const d = dom.window.document;
+  d.body.appendChild(d.createElement('i'));
+  await tick(150);
+  openCard(dom);
+  let md = d.querySelector('.astra-md');
+  const ck = md.querySelector('#astra-ads-acct');
+  assert.equal(ck.checked, false);
+  assert.equal(ck.disabled, false, 'no queda bloqueada');
+  assert.match(md.textContent, /Faltan atributos del anuncio: marca la casilla para crearlos/);
+  assert.doesNotMatch(md.textContent, /necesita los anuncios activos/);
+  tickCheck(dom, ck);
+  await tick(150);
+  assert.ok(calls.some((c) => c.key === 'POST /account/ads'));
+  md = d.querySelector('.astra-md');
+  assert.equal(md.querySelector('#astra-ads-acct').checked, true);
+  assert.match(md.textContent, /necesita los anuncios activos/);
+});
+
+test('Integraciones: desmarcar CAPI pide confirmación; Cancelar no cambia nada; Desactivar llama a /account/capi/off', async () => {
+  const dom = boot('https://crm.example.com/app/accounts/1/settings/integrations', INTEGRATIONS_PAGE, COOKIE);
+  const calls = mockApi(dom, { 'GET /account/capi': () => [200, CAPI_READY], 'POST /account/capi/off': () => [200, ADS_ON] });
+  const d = dom.window.document;
+  d.body.appendChild(d.createElement('i'));
+  await tick(150);
+  openCard(dom);
+  let md = d.querySelector('.astra-md');
+  untick(dom, md.querySelector('#astra-capi-acct'));
+  assert.equal(md.querySelector('#astra-capi-acct').checked, true, 'sigue marcada hasta confirmar');
+  assert.match(md.textContent, /Se dejará de avisar las ventas a Meta\. Lo que ya está guardado en las conversaciones \(monto, venta enviada\) no se borra\./);
+  assert.ok(findBtn(md, 'Desactivar') && findBtn(md, 'Cancelar'));
+  findBtn(md, 'Cancelar').click();
+  assert.doesNotMatch(md.textContent, /Se dejará de avisar/);
+  assert.equal(calls.filter((c) => c.key.includes('/off')).length, 0);
+  assert.equal(md.querySelector('#astra-capi-acct').checked, true);
+  untick(dom, md.querySelector('#astra-capi-acct'));
+  findBtn(md, 'Desactivar').click();
+  await tick(150);
+  assert.ok(calls.some((c) => c.key === 'POST /account/capi/off' && c.body.accountId === 1));
+  md = d.querySelector('.astra-md');
+  assert.equal(md.querySelector('#astra-capi-acct').checked, false);
+  assert.equal(md.querySelector('#astra-ads-acct').checked, true);
+  assert.equal(md.querySelector('#astra-ads-acct').disabled, false, 'con CAPI apagado, anuncios se puede desmarcar');
+});
+
+test('Integraciones: desactivar anuncios pide confirmación y llama a /account/ads/off; si falla, sigue marcada con el error', async () => {
+  const dom = boot('https://crm.example.com/app/accounts/1/settings/integrations', INTEGRATIONS_PAGE, COOKIE);
+  let fail = true;
+  const calls = mockApi(dom, { 'GET /account/capi': () => [200, ADS_ON], 'POST /account/ads/off': () => (fail ? [502, { error: 'Chatwoot no responde' }] : [200, ADS_OFF]) });
+  const d = dom.window.document;
+  d.body.appendChild(d.createElement('i'));
+  await tick(150);
+  openCard(dom);
+  let md = d.querySelector('.astra-md');
+  assert.doesNotMatch(md.textContent, /borra los atributos/);
+  untick(dom, md.querySelector('#astra-ads-acct'));
+  assert.match(md.textContent, /Las conversaciones nuevas no guardarán los datos del anuncio\. Lo que ya está guardado no se borra\. Puede tardar unos minutos\./);
+  findBtn(md, 'Desactivar').click();
+  await tick(150);
+  assert.match(d.querySelector('.astra-err').textContent, /Chatwoot no responde/);
+  assert.equal(d.querySelector('#astra-ads-acct').checked, true);
+  assert.equal(d.querySelector('#astra-ads-acct').disabled, false);
+  fail = false;
+  findBtn(d.querySelector('.astra-md'), 'Desactivar').click();
+  await tick(150);
+  assert.equal(calls.filter((c) => c.key === 'POST /account/ads/off').length, 2);
+  md = d.querySelector('.astra-md');
+  assert.equal(md.querySelector('#astra-ads-acct').checked, false);
+  assert.match(md.textContent, /Guarda en cada conversación el anuncio/);
 });
 
 test('Integraciones: si falla al activar, la casilla se desmarca y se muestra el error', async () => {
