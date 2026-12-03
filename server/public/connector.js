@@ -435,7 +435,7 @@
       var link = el('a', { href: '/app/accounts/' + accAds + '/settings/integrations', text: 'Integraciones' });
       link.addEventListener('click', function () { closeModal(); });
       adsNote.textContent = '';
-      ['¿Este número recibe clientes desde anuncios de Meta? Activa la ' + META_TITLE + ' en ', link, '.'].forEach(function (n) {
+      ['Si este número recibe clientes desde anuncios de Meta Ads, activa la ' + META_TITLE + ' en ', link, '.'].forEach(function (n) {
         adsNote.appendChild(typeof n === 'string' ? document.createTextNode(n) : n);
       });
       adsNote.style.display = '';

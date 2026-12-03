@@ -518,7 +518,7 @@ test('el formulario de nueva bandeja: sin casilla; si no hay anuncios activos, l
   await tick(50);
   const md = d.querySelector('.astra-md');
   assert.equal(d.getElementById('astra-ads'), null, 'sin casilla en la bandeja');
-  assert.match(md.textContent, /¿Este número recibe clientes desde anuncios de Meta\? Activa la Integración Meta Ads en Integraciones\./);
+  assert.match(md.textContent, /Si este número recibe clientes desde anuncios de Meta Ads, activa la Integración Meta Ads en Integraciones\./);
   const link = [...md.querySelectorAll('a')].find((a) => a.textContent === 'Integraciones');
   assert.equal(link.getAttribute('href'), '/app/accounts/7/settings/integrations');
   d.getElementById('astra-phone').value = '5215512345678';
