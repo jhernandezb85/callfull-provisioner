@@ -224,7 +224,7 @@ class Provisioner {
     };
   }
 
-  async provision({ devise, accountId, inboxName, phone, record, method, importHistory, importHistoryDays, mirrorApi, deviceMode, existingInboxId, recoverSessionId, metaAds }) {
+  async provision({ devise, accountId, inboxName, phone, record, method, importHistory, importHistoryDays, mirrorApi, deviceMode, existingInboxId, recoverSessionId }) {
     const histDays = clampDays(importHistoryDays);
     const acct = Number(accountId);
     if (!Number.isInteger(acct) || acct <= 0) throw new HttpError(400, 'Cuenta no válida.', 'bad_request');
@@ -355,14 +355,6 @@ class Provisioner {
       method, code, record: !!record, phone: digits, token, createdAt: created_at,
       expiresAt: created_at + this.cfg.ttlMs, lastPair: created_at, connected: false, connectedPhone: '', cancelled: false,
     });
-    // atributos del anuncio (opcional): si falla, la bandeja igual queda lista y se avisa al terminar
-    if (metaAds === true) {
-      const okAds = await this.ensureAdAttributes(acct, token);
-      if (!okAds) {
-        this.items.get(id).warning = 'La bandeja quedó lista, pero no se pudieron crear los atributos del anuncio. Puedes crearlos desde Integraciones.';
-        this.log.warn('provision: no se pudieron crear los atributos del anuncio', { provisionId: id, accountId: acct });
-      }
-    }
     this.log.info('provision creada', { provisionId: id, accountId: acct, inboxId: created.inboxId, method, existingInbox: !!reuse, recovered: !!recover });
     return { provisionId: id };
   }
@@ -642,7 +634,7 @@ class Provisioner {
 
   async status(id, devise) {
     const item = await this._authorized(id, devise);
-    const base = { inboxId: item.inboxId, accountId: item.accountId, ...(item.warning ? { warning: item.warning } : {}) };
+    const base = { inboxId: item.inboxId, accountId: item.accountId };
     if (item.cancelled) return { state: 'cancelled', ...base };
     if (this.now() > item.expiresAt && !item.connected) return { state: 'expired', ...base };
     if (item.connected) return { state: 'connected', connectedPhone: item.connectedPhone, ...base };

@@ -282,8 +282,7 @@
   var ARCHIVE_HINT = 'Funciona en los dos sentidos: resolver en el CRM archiva el chat en WhatsApp. Desarchivar en WhatsApp o reabrir en el CRM vuelve a abrirlo en ambos lados.';
   var CONV_HINT = 'Usa "Pendientes" solo si conectaste un asistente de Captain a esta bandeja; si no, nadie las verá como abiertas. Cuando el Captain transfiere la conversación o escribes desde el celular, pasa a abierta. El historial importado siempre entra como resuelto.';
   var ADS_HINT = 'Guarda en cada conversación el anuncio por el que llegó el cliente (título, texto, enlace e ID), para que tu asistente de IA y tu equipo lo vean.';
-  var ADS_LABEL = 'Este número se utiliza para recibir anuncios de Meta';
-  var ADS_HINT_FORM = ADS_HINT + ' Si además quieres avisarle a Meta qué clientes compraron, activa la API de conversiones en Integraciones → Meta · Anuncios y API de conversiones.';
+  var META_TITLE = 'Integración Meta Ads';
   var READ_HINT = 'Marca como leído todo lo que llega, aunque nadie lo haya visto. Si lo dejas apagado, los mensajes se marcan como leídos cuando alguien responde desde el CRM.';
   var ONLINE_HINT = 'El número aparece "en línea" todo el tiempo. Ojo: mientras está encendido, el celular deja de recibir notificaciones de WhatsApp.';
   var MIRROR_HINT ='Aparecen como notas privadas, para que tu equipo vea lo que envían tus automatizaciones sin abrir conversaciones pendientes.';
@@ -428,16 +427,19 @@
     mirror.checked = prev.mirrorApi === true;
     var hist = el('input', { type: 'checkbox', id: 'astra-hist' });
     hist.checked = prev.importHistory === true;
-    // anuncios de Meta: atributos de la cuenta (se crean al conectar). Si ya existen, activado y bloqueado.
-    var ads = el('input', { type: 'checkbox', id: 'astra-ads' });
-    ads.checked = prev.metaAds === true;
-    var adsNote = el('div', { class: 'astra-h astra-ind', text: ADS_HINT_FORM });
+    // ayuda solo si la cuenta no tiene los anuncios activos (si la consulta falla, nada)
+    var adsNote = el('div', { class: 'astra-h', style: 'display:none' });
     var accAds = modal.accountId;
     api('GET', '/account/capi?accountId=' + accAds).then(function (d) {
-      if (!modal || modal.accountId !== accAds || !d || !d.ads) return;
-      ads.checked = true; ads.disabled = true;
-      adsNote.textContent = 'Ya activado en esta cuenta.';
-    }, function () { /* sin permiso o sin red: la casilla sigue disponible */ });
+      if (!modal || modal.accountId !== accAds || !d || d.ads !== false) return;
+      var link = el('a', { href: '/app/accounts/' + accAds + '/settings/integrations', text: 'Integraciones' });
+      link.addEventListener('click', function () { closeModal(); });
+      adsNote.textContent = '';
+      ['¿Este número recibe clientes desde anuncios de Meta? Activa la ' + META_TITLE + ' en ', link, '.'].forEach(function (n) {
+        adsNote.appendChild(typeof n === 'string' ? document.createTextNode(n) : n);
+      });
+      adsNote.style.display = '';
+    }, function () { /* sin permiso o sin red: no se muestra nada */ });
     var histDays = daysSelect('astra-hist-days', prev.importHistoryDays || 30);
     histDays.disabled = !hist.checked;
     var err = el('div', { class: 'astra-err', style: 'display:none' });
@@ -598,7 +600,6 @@
       start({
         name: n, phone: digits, record: rec.checked, method: method,
         mirrorApi: mirror.checked, importHistory: !useExisting && hist.checked, importHistoryDays: Number(histDays.value),
-        metaAds: ads.checked && !ads.disabled,
         existingInboxId: exId || null,
         recoverSessionId: recId || null,
         lockExisting: locked
@@ -617,7 +618,6 @@
       el('label', { class: 'astra-ck' }, [rec, 'Grabar llamadas']),
       el('label', { class: 'astra-ck' }, [mirror, 'Mostrar en el CRM los mensajes enviados por API (ej. n8n)']),
       el('div', { class: 'astra-h astra-ind', text: MIRROR_HINT }),
-      el('label', { class: 'astra-ck' }, [ads, ADS_LABEL]),
       adsNote,
       histBox,
       histOff,
@@ -648,7 +648,7 @@
     renderLoading('Creando la conexión…');
     api('POST', '/provision', {
       accountId: modal.accountId, inboxName: form.name, phone: form.phone, record: form.record, method: form.method,
-      mirrorApi: !!form.mirrorApi, metaAds: form.metaAds === true, importHistory: !!form.importHistory, importHistoryDays: form.importHistoryDays || 30,
+      mirrorApi: !!form.mirrorApi, importHistory: !!form.importHistory, importHistoryDays: form.importHistoryDays || 30,
       existingInboxId: form.existingInboxId || undefined,
       recoverSessionId: form.recoverSessionId || undefined
     })
@@ -728,7 +728,6 @@
       el('div', { class: 'astra-ok', text: '✅' }),
       el('h2', { text: '¡Listo!', style: 'text-align:center' }),
       el('p', { text: st.connectedPhone ? 'El número +' + st.connectedPhone + ' quedó conectado a tu CRM.' : 'Tu WhatsApp quedó conectado a tu CRM.', style: 'text-align:center' }),
-      st.warning ? el('div', { class: 'astra-warn', text: st.warning }) : null,
       el('div', { class: 'astra-row', style: 'justify-content:center' }, [el('button', { class: 'astra-b astra-pri', type: 'button', text: 'Ir a la bandeja', onclick: function () { clearTimeout(timer); window.location.assign(target); } })])
     ], false);
   }
@@ -1167,7 +1166,7 @@
   }
 
   // ======================================================================
-  //  Integraciones: tarjeta "Meta · API de conversiones" (de la cuenta)
+  //  Integraciones: tarjeta "Integración Meta Ads" (de la cuenta)
   // ======================================================================
   var CAPI_RE = /^\/app\/accounts\/(\d+)\/settings\/integrations\/?$/;
   var CAPI_ATTR = 'data-astra-capi';
@@ -1233,7 +1232,7 @@
       for (var k = 0; k < sp.length; k++) if (!lab || !lab.contains(sp[k])) return sp[k];
       return null;
     })();
-    if (name) name.textContent = 'Meta · API de conversiones';
+    if (name) name.textContent = META_TITLE;
     var p = card.querySelector('p');
     if (p) p.textContent = CAPI_DESC;
     Array.prototype.slice.call(card.querySelectorAll('a')).forEach(function (a) {
@@ -1274,7 +1273,7 @@
 
   function openCapiModal(accountId) {
     if (modal) return;
-    var ov = el('div', { class: 'astra-ov', role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Meta · API de conversiones' });
+    var ov = el('div', { class: 'astra-ov', role: 'dialog', 'aria-modal': 'true', 'aria-label': META_TITLE });
     var box = el('div', { class: 'astra-md' + (isDark() ? ' astra-dark' : '') });
     ov.appendChild(box);
     ov.addEventListener('click', function (e) { if (e.target === ov && modal && modal.canEsc) closeModal(); });
@@ -1292,53 +1291,54 @@
     var adAttrs = attrs.filter(function (a) { return a.key !== 'monto'; });
     var close = el('button', { class: 'astra-b', type: 'button', text: 'Cerrar', onclick: closeModal });
 
-    // llamada común: bloquea los botones mientras responde y vuelve a dibujar con el estado nuevo
-    function call(path, btn, busyText) {
-      var txt = btn.textContent;
-      btn.disabled = true; close.disabled = true; btn.textContent = busyText; err.style.display = 'none';
-      modal.canEsc = false;
-      api('POST', path, { accountId: modal.accountId }).then(function (r) {
-        capiState.data = r; removeCapiCards(); schedule();
-        if (modal) renderCapi(r);
-      }, function (e) {
-        if (!modal) return;
-        modal.canEsc = true;
-        btn.disabled = false; close.disabled = false; btn.textContent = txt;
-        err.textContent = e.message; err.style.display = '';
+    // cada casilla aplica su cambio al marcarla; si falla, se desmarca y se muestra el error
+    function applyOnCheck(ck, path, status) {
+      ck.addEventListener('change', function () {
+        if (!ck.checked) return;
+        ck.disabled = true; close.disabled = true; status.textContent = 'Activando…'; err.style.display = 'none';
+        modal.canEsc = false;
+        api('POST', path, { accountId: modal.accountId }).then(function (r) {
+          capiState.data = r; removeCapiCards(); schedule();
+          if (modal) renderCapi(r);
+        }, function (e) {
+          if (!modal) return;
+          modal.canEsc = true;
+          ck.checked = false; ck.disabled = false; close.disabled = false; status.textContent = '';
+          err.textContent = e.message; err.style.display = '';
+        });
       });
     }
+    var done = ' Para desactivarlo, borra los atributos "Anuncio · …" en Ajustes → Atributos personalizados.';
 
-    // ---- parte 1: anuncios de Meta (atributos de la conversación) ----
+    // ---- casilla 1: anuncios (no activa CAPI) ----
     var adsCk = el('input', { type: 'checkbox', id: 'astra-ads-acct' });
     adsCk.checked = !!d.ads; adsCk.disabled = !!d.ads;
-    var adsGo = el('button', { class: 'astra-b astra-pri', type: 'button', text: 'Activar' });
-    adsGo.disabled = true; // se habilita al marcar la casilla
-    adsCk.addEventListener('change', function () { adsGo.disabled = !adsCk.checked; });
-    adsGo.addEventListener('click', function () { call('/account/ads', adsGo, 'Activando…'); });
+    var adsSt = el('span', { class: 'astra-h' });
+    applyOnCheck(adsCk, '/account/ads', adsSt);
+    var adsNote = d.capiReady ? 'La API de conversiones necesita los anuncios activos.'
+      : (d.ads ? 'Activado.' + done : ADS_HINT);
     var list = el('ul', { style: 'margin:8px 0 0;padding-left:20px;color:var(--a-mut)' });
     adAttrs.forEach(function (a) {
       list.appendChild(el('li', null, [a.name + ' ', el('code', { text: a.key }), a.present ? ' ✓' : '']));
     });
-    var nodes = [
-      el('h2', { text: 'Meta · Anuncios y API de conversiones' }),
-      el('div', { class: 'astra-sub', text: 'Anuncios de Meta' }),
-      el('label', { class: 'astra-ck' }, [adsCk, ADS_LABEL]),
-      el('div', { class: 'astra-h astra-ind', text: d.ads ? 'Activado. Para desactivarlo, borra los atributos "Anuncio · …" en Ajustes → Atributos personalizados.' : ADS_HINT }),
-      list
-    ];
-    if (!d.ads) nodes.push(el('div', { class: 'astra-row' }, [adsGo]));
 
-    // ---- parte 2: API de conversiones (siempre disponible: crea lo que falte) ----
-    nodes.push(el('div', { class: 'astra-sub', text: 'API de conversiones (CAPI)' }));
-    nodes.push(el('p', { text: 'Con el anuncio y su Click ID guardados, se le puede avisar a Meta quién compró, para que tus anuncios busquen más clientes como esos. El monto lo pone tu equipo cuando cierra la venta.' }));
-    if (d.capiReady) {
-      metaSection(d).forEach(function (n) { nodes.push(n); });
-    } else {
-      var capiGo = el('button', { class: 'astra-b astra-pri', type: 'button', text: 'Activar API de conversiones' });
-      capiGo.addEventListener('click', function () { call('/account/capi', capiGo, 'Activando…'); });
-      nodes.push(el('div', { class: 'astra-h', text: 'Crea lo que haga falta: los atributos del anuncio (si aún no están) y Monto de la venta.' }));
-      nodes.push(el('div', { class: 'astra-row' }, [capiGo]));
-    }
+    // ---- casilla 2: CAPI (activa también los anuncios) ----
+    var capiCk = el('input', { type: 'checkbox', id: 'astra-capi-acct' });
+    capiCk.checked = !!d.capiReady; capiCk.disabled = !!d.capiReady;
+    var capiSt = el('span', { class: 'astra-h' });
+    applyOnCheck(capiCk, '/account/capi', capiSt);
+
+    var nodes = [
+      el('h2', { text: META_TITLE }),
+      el('label', { class: 'astra-ck' }, [adsCk, 'Activar anuncios ', adsSt]),
+      el('div', { class: 'astra-h astra-ind', text: adsNote }),
+      list,
+      el('label', { class: 'astra-ck', style: 'margin-top:14px' }, [capiCk, 'Activar API de conversiones (CAPI) ', capiSt]),
+      el('div', { class: 'astra-h astra-ind', text: d.capiReady
+        ? 'Activado. Se le avisa a Meta qué clientes compraron. El monto lo pone tu equipo cuando cierra la venta.'
+        : 'Le avisa a Meta qué clientes compraron, para que tus anuncios busquen más clientes como esos. Crea lo que haga falta: los atributos del anuncio (si aún no están) y Monto de la venta.' })
+    ];
+    if (d.capiReady) metaSection(d).forEach(function (n) { nodes.push(n); });
     nodes.push(err);
     nodes.push(el('div', { class: 'astra-row' }, [close]));
     setBox(nodes, true);
