@@ -370,6 +370,45 @@ class Provisioner {
     return { provisionId: id };
   }
 
+  /**
+   * Reconecta el número de una bandeja ya existente (el celular lo quitó de sus
+   * dispositivos vinculados). Reusa la sesión y la bandeja: solo pide un QR o un
+   * código nuevo. Devuelve un id que se consulta con status() como cualquier conexión.
+   */
+  async reconnect(devise, { accountId, inboxId, method, phone }) {
+    if (method !== 'qr' && method !== 'code') throw new HttpError(400, 'Método de emparejamiento no válido (usa "qr" o "code").', 'bad_request');
+    let digits = null;
+    if (phone !== undefined && phone !== null && String(phone).trim() !== '') {
+      digits = normalizePhone(phone);
+      if (!digits) throw new HttpError(400, 'El número no es válido: usa solo dígitos con código de país (ej. 5215512345678).', 'bad_request');
+    }
+    if (method === 'code' && !digits) throw new HttpError(400, 'Para el código de 8 caracteres necesitas indicar tu número con código de país.', 'bad_request');
+
+    // administrador de la cuenta + la bandeja es de esta cuenta y de este Chatwoot (404 si no está enlazada)
+    const { sid, acct, inbox } = await this._resolveInbox(devise, accountId, inboxId);
+    const profile = await this._profile(devise);
+
+    let code = '';
+    try {
+      if (method === 'code') code = await this.ac.pairCode(sid, digits);
+      else await this.ac.pair(sid);
+    } catch (e) {
+      this.log.warn('reconexión falló', { accountId: acct, inboxId: inbox, step: e instanceof HttpError ? e.code : 'internal' });
+      if (e instanceof HttpError) throw e;
+      throw new HttpError(502, 'No se pudo pedir el código de vinculación. Inténtalo de nuevo en unos segundos.', 'pair_failed');
+    }
+
+    const id = newId();
+    const t = this.now();
+    this.items.set(id, {
+      id, ownerUid: profile.id, accountId: acct, sid, inboxId: inbox, reuse: null, recovered: false, reconnect: true,
+      method, code, record: false, phone: digits, token: null, createdAt: t,
+      expiresAt: t + this.cfg.ttlMs, lastPair: t, connected: false, connectedPhone: '', cancelled: false,
+    });
+    this.log.info('reconexión iniciada', { provisionId: id, accountId: acct, inboxId: inbox, method });
+    return { provisionId: id };
+  }
+
   async _rollback(accountId, token, created) {
     let ok = true;
     if (created.inboxId && created.reuse) {
@@ -753,6 +792,7 @@ class Provisioner {
 
   async _discard(item) {
     item.cancelled = true;
+    if (item.reconnect) return; // bandeja y sesión ya existían: nada que revertir
     const token = item.token;
     item.token = null;
     const rolled = await this._rollback(item.accountId, token, { sid: item.sid, inboxId: item.inboxId, reuse: item.reuse, recovered: item.recovered });

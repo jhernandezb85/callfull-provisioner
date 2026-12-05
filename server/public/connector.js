@@ -507,6 +507,7 @@
       existing.textContent = '';
       if (!list.length) {
         existing.appendChild(el('option', { value: '', text: 'No hay bandejas de tipo API disponibles' }));
+        existing.parentNode.appendChild(el('div', { class: 'astra-h', text: 'Si tu número se desconectó, no crees una bandeja nueva: entra a su bandeja → Configuración → Reconectar.' }));
         return;
       }
       existing.appendChild(el('option', { value: '', text: 'Elige una bandeja…' }));
@@ -637,8 +638,72 @@
     name.focus();
   }
 
+  /** Reconectar el número de una bandeja que ya existe: solo pide el método (QR o código). */
+  function openReconnect(accountId, inboxId) {
+    if (modal) return;
+    var ov = el('div', { class: 'astra-ov', role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Reconectar WhatsApp' });
+    var box = el('div', { class: 'astra-md' + (isDark() ? ' astra-dark' : '') });
+    ov.appendChild(box);
+    document.body.appendChild(ov);
+    modal = { root: ov, box: box, accountId: accountId, stopped: false, provisionId: null, timer: null };
+    modal.onKey = function (e) { if (e.key === 'Escape' && modal && modal.canEsc) { e.stopPropagation(); closeModal(); } };
+    document.addEventListener('keydown', modal.onKey, true);
+    renderReconnect({ reconnect: true, inboxId: inboxId });
+  }
+
+  function renderReconnect(prev) {
+    var method = prev.method || 'qr';
+    var phone = el('input', { type: 'tel', value: prev.phone || '', id: 'astra-phone', placeholder: 'Ej. 5215512345678', autocomplete: 'off', inputmode: 'tel' });
+    var phoneBox = el('div', null, [
+      el('label', { class: 'astra-l', for: 'astra-phone', text: 'Tu número de WhatsApp (con código de país)' }), phone,
+      el('div', { class: 'astra-h', text: 'Solo dígitos, sin espacios. Ej.: 5215512345678' })
+    ]);
+    var err = el('div', { class: 'astra-err', style: 'display:none' });
+    var optQr = el('label', { class: 'astra-opt' }), optCode = el('label', { class: 'astra-opt' });
+    var rQr = el('input', { type: 'radio', name: 'astra-m', value: 'qr' }), rCode = el('input', { type: 'radio', name: 'astra-m', value: 'code' });
+    optQr.appendChild(rQr); optQr.appendChild(el('span', null, ['Escanear QR', el('small', { text: 'Escanea un código con la cámara de WhatsApp.' })]));
+    optCode.appendChild(rCode); optCode.appendChild(el('span', null, ['Código de 8 caracteres', el('small', { text: 'Escribe un código en WhatsApp (requiere tu número).' })]));
+    function sync() {
+      method = rCode.checked ? 'code' : 'qr';
+      optQr.className = 'astra-opt' + (method === 'qr' ? ' astra-on' : '');
+      optCode.className = 'astra-opt' + (method === 'code' ? ' astra-on' : '');
+      phoneBox.style.display = method === 'code' ? '' : 'none';
+    }
+    rQr.checked = method === 'qr'; rCode.checked = method === 'code';
+    rQr.addEventListener('change', sync); rCode.addEventListener('change', sync); sync();
+
+    var go = el('button', { class: 'astra-b astra-pri', type: 'button', text: 'Reconectar' });
+    var cancel = el('button', { class: 'astra-b', type: 'button', text: 'Cancelar', onclick: closeModal });
+    go.addEventListener('click', function () {
+      var p = phone.value.trim(), digits = p.replace(/\D/g, '');
+      var msg = '';
+      if (method === 'code' && !digits) msg = 'Para el código de 8 caracteres necesitas escribir tu número con código de país.';
+      else if (method === 'code' && (digits.length < 8 || digits.length > 15)) msg = 'El número no es válido: usa solo dígitos con código de país (ej. 5215512345678).';
+      if (msg) { err.textContent = msg; err.style.display = ''; return; }
+      var form = { reconnect: true, inboxId: prev.inboxId, method: method, phone: method === 'code' ? digits : '' };
+      renderLoading('Preparando la conexión…');
+      api('POST', '/inbox/reconnect', { accountId: modal.accountId, inboxId: form.inboxId, method: form.method, phone: form.phone || undefined })
+        .then(function (r) {
+          if (!modal || modal.stopped) { api('DELETE', '/provision/' + encodeURIComponent(r.provisionId)).catch(function () {}); return; }
+          modal.provisionId = r.provisionId;
+          modal.form = form;
+          modal.failures = 0;
+          poll();
+        })
+        .catch(function (e) { if (modal && !modal.stopped) renderError(e.message, form); });
+    });
+
+    setBox([
+      el('h2', { text: 'Reconectar WhatsApp' }),
+      el('p', { text: 'Vuelve a vincular tu número. Conserva su historial, agentes y automatizaciones: no se crea una bandeja nueva.' }),
+      el('div', { class: 'astra-l', text: 'Método de emparejamiento', style: 'margin-top:14px;font-weight:500' }), optQr, optCode,
+      phoneBox, err,
+      el('div', { class: 'astra-row' }, [cancel, go])
+    ], true);
+  }
+
   function renderError(message, form) {
-    var retry = el('button', { class: 'astra-b astra-pri', type: 'button', text: 'Reintentar', onclick: function () { renderForm(form || {}); } });
+    var retry = el('button', { class: 'astra-b astra-pri', type: 'button', text: 'Reintentar', onclick: function () { if (form && form.reconnect) renderReconnect(form); else renderForm(form || {}); } });
     setBox([
       el('h2', { text: 'No se pudo completar' }),
       el('div', { class: 'astra-err', text: message }),
@@ -730,6 +795,14 @@
 
   function renderDone(st) {
     lastShown = '';
+    if (modal.form && modal.form.reconnect) {
+      // reconexión: se cierra y la tarjeta se vuelve a pedir y dibujar ("Conectado · +número")
+      closeModal();
+      removeInboxCards();
+      inboxState = { key: '', status: '', data: null };
+      schedule();
+      return;
+    }
     var target = '/app/accounts/' + modal.accountId + '/settings/inboxes/' + encodeURIComponent(st.inboxId) +
       (modal.form && modal.form.lockExisting ? '/configuration' : ''); // desde los ajustes: vuelve a ver las opciones
     var timer = setTimeout(function () { window.location.assign(target); }, 2500);
@@ -852,6 +925,10 @@
     var pill = el('span', {
       class: 'astra-pill ' + (data.connected ? 'astra-on-t' : 'astra-off-t'),
       text: data.connected ? 'Conectado' + (data.phone ? ' · +' + data.phone : '') : 'Desconectado'
+    });
+    var reconnectBtn = data.connected ? null : el('button', {
+      class: 'astra-b astra-pri', type: 'button', text: 'Reconectar', style: 'margin-left:10px;padding:2px 12px;font-size:12px',
+      onclick: function () { openReconnect(accountId, inboxId); }
     });
     var rec = el('input', { type: 'checkbox' }); rec.checked = !!data.recording;
     var mirror = el('input', { type: 'checkbox' }); mirror.checked = !!data.mirrorApi;
@@ -1051,7 +1128,7 @@
     });
 
     [
-      el('h2', null, ['WhatsApp + Llamadas', pill]),
+      el('h2', null, ['WhatsApp + Llamadas', pill, reconnectBtn]),
       el('p', { text: 'Opciones de esta bandeja en AstraCalls. Los cambios se guardan al instante.' }),
       el('label', { class: 'astra-ck' }, [rec, 'Grabar llamadas']),
       el('label', { class: 'astra-ck' }, [ticks, 'Mostrar checks de entregado y leído']),

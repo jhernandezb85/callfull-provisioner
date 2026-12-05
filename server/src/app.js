@@ -181,6 +181,15 @@ function createApp({ cfg, provisioner, log, capiSender }) {
     }));
   }));
 
+  // reconectar el número de una bandeja existente (QR o código); se sigue con GET /provision/:id/status
+  api.post('/inbox/reconnect', wrap(async (req, res) => {
+    writeLimit(req);
+    const devise = needDevise(req);
+    const b = req.body || {};
+    res.setHeader('Cache-Control', 'no-store');
+    res.status(201).json(await provisioner.reconnect(devise, { accountId: b.accountId, inboxId: b.inboxId, method: b.method, phone: b.phone }));
+  }));
+
   // ---- integración "Meta · API de conversiones" (cuenta) ----
   api.get('/account/capi', wrap(async (req, res) => {
     const devise = needDevise(req);

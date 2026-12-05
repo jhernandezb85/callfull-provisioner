@@ -871,3 +871,38 @@ La API oficial de WhatsApp</div></div></div></div></div>`;
   assert.equal(dom.window.document.getElementById('astra-edit-text').value, 'La API oficial de WhatsApp');
   dom.window.close();
 });
+
+test('bandeja desconectada: botón "Reconectar" abre el modal en el paso de método, muestra el QR y al conectar redibuja la tarjeta', async () => {
+  const dom = boot('https://crm.example.com/app/accounts/1/settings/inboxes/38/configuration', SETTINGS_PAGE(), COOKIE);
+  let connected = false;
+  const calls = mockApi(dom, {
+    'GET /inbox/settings': () => [200, { ...MANAGED, connected, phone: connected ? '5215550001234' : '' }],
+    'POST /inbox/reconnect': () => [201, { provisionId: 'p1' }],
+    'GET /provision/p1/status': () => [200, connected ? { state: 'connected', inboxId: 38, accountId: 1, connectedPhone: '5215550001234' } : { state: 'qr', qr: '2@abc,def,ghi', inboxId: 38, accountId: 1 }],
+  });
+  const d = dom.window.document;
+  d.body.appendChild(d.createElement('i'));
+  await tick(150);
+  let card = d.querySelector('[data-astra-inbox="1/38"]');
+  assert.match(card.textContent, /Desconectado/);
+  const btn = [...card.querySelectorAll('button')].find((b) => b.textContent === 'Reconectar');
+  assert.ok(btn, 'botón Reconectar');
+  btn.click();
+  await tick(50);
+  const md = d.querySelector('.astra-ov .astra-md');
+  assert.ok(md, 'abre el modal');
+  assert.equal(d.getElementById('astra-name'), null, 'no pide nombre de bandeja');
+  assert.match(md.textContent, /Escanear QR/);
+  [...md.querySelectorAll('button')].find((b) => b.textContent === 'Reconectar').click();
+  await tick(150);
+  const post = calls.find((c) => c.key === 'POST /inbox/reconnect').body;
+  assert.deepEqual(post, { accountId: 1, inboxId: 38, method: 'qr' });
+  assert.ok(d.querySelector('.astra-ov .astra-qr svg'), 'muestra el QR');
+  connected = true;
+  await tick(3500);
+  assert.equal(d.querySelector('.astra-ov'), null, 'el modal se cierra');
+  card = d.querySelector('[data-astra-inbox="1/38"]');
+  assert.ok(card, 'tarjeta redibujada');
+  assert.match(card.textContent, /Conectado · \+5215550001234/);
+  assert.ok(![...card.querySelectorAll('button')].some((b) => b.textContent === 'Reconectar'));
+});

@@ -1,0 +1,97 @@
+'use strict';
+
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const { setup } = require('./helpers');
+
+const BODY = { accountId: 7, inboxName: 'Ventas', phone: '5215512345678', record: false, method: 'qr' };
+
+async function provisioned(s) {
+  const r = await s.call('POST', '/provision', { body: BODY });
+  assert.equal(r.status, 201);
+  s.ac.state.calls.length = 0;
+}
+
+test('reconectar con QR: pide un QR de la sesión de esa bandeja y sigue el estado hasta conectado', async () => {
+  const s = await setup();
+  try {
+    await provisioned(s);
+    const r = await s.call('POST', '/inbox/reconnect', { body: { accountId: 7, inboxId: 100, method: 'qr' } });
+    assert.equal(r.status, 201);
+    const pairs = s.ac.state.calls.filter((c) => c.op === 'pair');
+    assert.equal(pairs.length, 1);
+    assert.match(pairs[0].path, /\/api\/sessions\/sess1\/pair$/);
+    // no se crea ni se toca nada más
+    assert.ok(!s.ac.state.calls.some((c) => ['createSession', 'setChatwoot', 'deleteSession'].includes(c.op)));
+    const id = r.json.provisionId;
+    let st = await s.call('GET', `/provision/${id}/status`);
+    assert.equal(st.json.state, 'starting');
+    s.astracalls._onEvent({ type: 'session-qr', sessionId: 'sess1', qr: '2@abc,def,ghi' });
+    st = await s.call('GET', `/provision/${id}/status`);
+    assert.equal(st.json.state, 'qr');
+    assert.equal(st.json.qr, '2@abc,def,ghi');
+    s.astracalls._onEvent({ type: 'auth-state', sessionId: 'sess1', state: 'open', paired: true, qr: '' });
+    s.astracalls._onEvent({ type: 'session-list', sessions: [{ id: 'sess1', state: 'open', paired: true, jid: '525512345678:12@s.whatsapp.net' }] });
+    st = await s.call('GET', `/provision/${id}/status`);
+    assert.equal(st.json.state, 'connected');
+    assert.equal(st.json.connectedPhone, '525512345678');
+    assert.equal(st.json.inboxId, 100);
+  } finally { await s.close(); }
+});
+
+test('reconectar con código: llama a pairCode con el número y el estado devuelve el código', async () => {
+  const s = await setup();
+  try {
+    await provisioned(s);
+    const r = await s.call('POST', '/inbox/reconnect', { body: { accountId: 7, inboxId: 100, method: 'code', phone: '+52 1 55 1234 5678' } });
+    assert.equal(r.status, 201);
+    const pc = s.ac.state.calls.filter((c) => c.op === 'pairCode');
+    assert.equal(pc.length, 1);
+    assert.match(pc[0].path, /\/api\/sessions\/sess1\/pair-code$/);
+    assert.equal(JSON.stringify(pc[0].body).includes('5215512345678'), true);
+    const st = await s.call('GET', `/provision/${r.json.provisionId}/status`);
+    assert.equal(st.json.state, 'code');
+    assert.equal(st.json.code, 'ABCD1234');
+  } finally { await s.close(); }
+});
+
+test('reconectar: validaciones (método, número para código)', async () => {
+  const s = await setup();
+  try {
+    await provisioned(s);
+    assert.equal((await s.call('POST', '/inbox/reconnect', { body: { accountId: 7, inboxId: 100, method: 'otro' } })).status, 400);
+    assert.equal((await s.call('POST', '/inbox/reconnect', { body: { accountId: 7, inboxId: 100, method: 'code' } })).status, 400);
+    assert.equal(s.ac.state.calls.filter((c) => c.op === 'pair' || c.op === 'pairCode').length, 0);
+  } finally { await s.close(); }
+});
+
+test('reconectar: bandeja sin sesión enlazada → 404 claro; bandeja de otra cuenta → rechazada', async () => {
+  const s = await setup();
+  try {
+    await provisioned(s);
+    s.cw.state.inboxes.set(555, { name: 'Web', channel: { type: 'api', webhook_url: 'https://otro.example.com/hook' } });
+    const r = await s.call('POST', '/inbox/reconnect', { body: { accountId: 7, inboxId: 555, method: 'qr' } });
+    assert.equal(r.status, 404);
+    assert.match(r.json.error, /no está conectada/);
+    // bandeja propia que apunta (a mano) a la sesión de otra bandeja: no da acceso
+    s.cw.state.inboxes.set(777, { name: 'Ataque', channel: { type: 'api', webhook_url: 'https://calls.example.com/api/sessions/sess1/chatwoot/webhook' } });
+    assert.equal((await s.call('POST', '/inbox/reconnect', { body: { accountId: 7, inboxId: 777, method: 'qr' } })).status, 404);
+    // cuenta a la que el usuario no pertenece
+    const o = await s.call('POST', '/inbox/reconnect', { body: { accountId: 8, inboxId: 100, method: 'qr' } });
+    assert.ok(o.status === 403 || o.status === 404, 'status ' + o.status);
+    assert.equal(s.ac.state.calls.filter((c) => c.op === 'pair' || c.op === 'pairCode').length, 0);
+  } finally { await s.close(); }
+});
+
+test('cancelar una reconexión NO borra la sesión ni la bandeja', async () => {
+  const s = await setup();
+  try {
+    await provisioned(s);
+    const r = await s.call('POST', '/inbox/reconnect', { body: { accountId: 7, inboxId: 100, method: 'qr' } });
+    const c = await s.call('DELETE', `/provision/${r.json.provisionId}`);
+    assert.equal(c.json.state, 'cancelled');
+    assert.ok(s.ac.state.sessions.has('sess1'));
+    assert.ok(!s.ac.state.calls.some((x) => x.op === 'deleteSession'));
+    assert.ok(!s.cw.state.calls.some((x) => x.method === 'DELETE'));
+  } finally { await s.close(); }
+});
