@@ -528,12 +528,12 @@
       existing.textContent = '';
       existing.appendChild(el('option', { value: '', text: 'No se pudieron cargar las bandejas' }));
     });
-    // número: nuevo, o recuperar uno desvinculado (se borró su bandeja; AstraCalls lo guarda 24 h)
+    // número: nuevo, o recuperar uno desvinculado (se borró su bandeja; CallFull lo guarda el plazo que tenga configurado)
     var recovering = false;
     var optFresh = el('label', { class: 'astra-opt' }), optRecover = el('label', { class: 'astra-opt' });
     var rFresh = el('input', { type: 'radio', name: 'astra-num', value: 'new' }), rRecover = el('input', { type: 'radio', name: 'astra-num', value: 'recover' });
     optFresh.appendChild(rFresh); optFresh.appendChild(el('span', null, ['Un número nuevo', el('small', { text: 'Vincula un número que no estaba conectado.' })]));
-    optRecover.appendChild(rRecover); optRecover.appendChild(el('span', null, ['Recuperar un número desvinculado', el('small', { text: 'Su bandeja se borró hace menos de 24 h. Conserva su historial y configuración.' })]));
+    optRecover.appendChild(rRecover); optRecover.appendChild(el('span', null, ['Recuperar un número desvinculado', el('small', { text: 'Su bandeja se borró hace poco. Conserva su historial y configuración.' })]));
     var recSel = el('select', { id: 'astra-recover', style: 'width:100%!important;display:block!important;margin-top:4px!important;padding:8px 10px' });
     var recHint = el('div', { class: 'astra-h' });
     var recSelBox = el('div', null, [el('label', { class: 'astra-l', for: 'astra-recover', text: 'Número a recuperar' }), recSel, recHint]);
@@ -542,10 +542,15 @@
     ]);
     var recList = [];
     var autoFill = { name: '', phone: '' };
-    function leftText(ms) {
-      if (ms <= 0) return 'en cualquier momento';
-      var h = Math.floor(ms / 3600000), m = Math.floor((ms % 3600000) / 60000);
-      return h > 0 ? h + ' h ' + m + ' min' : m + ' min';
+    function dateText(ms) {
+      var d = new Date(Number(ms));
+      if (!isFinite(d.getTime())) return '';
+      function p2(x) { return (x < 10 ? '0' : '') + x; }
+      return p2(d.getDate()) + '/' + p2(d.getMonth() + 1) + '/' + d.getFullYear();
+    }
+    function untilText(n) {
+      var t = dateText(n.purgeAt);
+      return t ? 'Se puede recuperar hasta el ' + t : '';
     }
     function syncRecover() {
       recovering = rRecover.checked;
@@ -560,7 +565,7 @@
         if (n.phone && (!pv || pv === autoFill.phone)) { phone.value = n.phone; autoFill.phone = n.phone; }
         if (n.name && (!nv || nv === 'WhatsApp' || nv === autoFill.name)) { name.value = n.name; autoFill.name = n.name; }
         recHint.textContent = 'Vincúlalo con el mismo número' + (n.phone ? ' (+' + n.phone + ')' : '') +
-          '. Si no lo recuperas, se borra en ' + leftText(n.purgeAt - Date.now()) + ' y ya no se puede recuperar.';
+          '. ' + (untilText(n) ? untilText(n) + '; después se borra y ya no se puede recuperar.' : 'Si no lo recuperas a tiempo, se borra y ya no se puede recuperar.');
       }
     }
     rFresh.checked = true;
@@ -572,7 +577,7 @@
       if (!recList.length || locked) return;
       recSel.textContent = '';
       recList.forEach(function (n) {
-        recSel.appendChild(el('option', { value: n.sessionId, text: (n.name || 'Número') + (n.phone ? ' · +' + n.phone : '') }));
+        recSel.appendChild(el('option', { value: n.sessionId, text: (n.name || 'Número') + (n.phone ? ' · +' + n.phone : '') + (untilText(n) ? ' · ' + untilText(n) : '') }));
       });
       if (prev.recoverSessionId) { recSel.value = prev.recoverSessionId; rRecover.checked = true; }
       recBox.style.display = '';

@@ -201,7 +201,7 @@ class Provisioner {
     };
   }
 
-  /** Sesiones huérfanas de ESTA cuenta y ESTE Chatwoot (la bandeja se borró hace menos de 24 h). */
+  /** Sesiones huérfanas de ESTA cuenta y ESTE Chatwoot (dentro del plazo que configura CallFull, 30 días por defecto). */
   async _orphansFor(acct) {
     const base = String(this.cfg.chatwootUrl || '').replace(/\/+$/, '');
     const list = await this.ac.listOrphans();
@@ -210,7 +210,7 @@ class Provisioner {
 
   /**
    * Números desvinculados de la cuenta que todavía se pueden recuperar: se borró
-   * su bandeja y AstraCalls los guarda 24 h. Recuperar = conectarlo a una bandeja
+   * su bandeja y CallFull los guarda el plazo que configura (30 días por defecto). Recuperar = conectarlo a una bandeja
    * y escanear el QR con el mismo número; conserva su historial y configuración.
    */
   async recoverableNumbers(devise, accountId) {
@@ -295,13 +295,13 @@ class Provisioner {
     let recover = null;
     if (recoverSid) {
       recover = (await this._orphansFor(acct)).find((o) => String(o.sessionId) === recoverSid && Number(o.purgeAt) > this.now()) || null;
-      if (!recover) throw new HttpError(404, 'Ese número ya no se puede recuperar (pasaron las 24 h o ya se recuperó).', 'recover_not_found');
+      if (!recover) throw new HttpError(404, 'Ese número ya no se puede recuperar (venció el plazo o ya se recuperó).', 'recover_not_found');
     }
 
     hist.push(t);
     this.accountHistory.set(acct, hist);
 
-    // recovered: la sesión ya existía; al revertir NO se borra (sigue en su plazo de 24 h)
+    // recovered: la sesión ya existía; al revertir NO se borra (sigue en el plazo que configura CallFull (30 días por defecto))
     const created = { sid: null, inboxId: null, reuse, recovered: !!recover };
     let code = '';
     try {
@@ -417,7 +417,7 @@ class Provisioner {
     } else if (created.inboxId) {
       try { if (!(await this.cw.deleteInbox(accountId, token, created.inboxId))) ok = false; } catch { ok = false; }
     }
-    // sesión recuperada: no se borra; sigue desvinculada y en su plazo de 24 h
+    // sesión recuperada: no se borra; sigue desvinculada y en el plazo que configura CallFull (30 días por defecto)
     if (created.sid && !created.recovered) {
       try { await this.ac.deleteSession(created.sid); } catch { ok = false; }
     }

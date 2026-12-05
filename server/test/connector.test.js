@@ -750,12 +750,14 @@ test('bandeja que viene de otro proveedor: muestra el aviso con alerta', async (
   dom.window.close();
 });
 
+const PURGE_AT = new Date(2031, 2, 7, 12, 0, 0).getTime();
+
 test('recuperar un número desvinculado: aparece solo si hay, precarga el número y lo envía', async () => {
   const dom = boot('https://crm.example.com/app/accounts/7/settings/inboxes/new', PAGE, COOKIE);
   await tick();
   const calls = mockApi(dom, {
     'GET /inbox/available': () => [200, { inboxes: [] }],
-    'GET /inbox/recoverable': () => [200, { numbers: [{ sessionId: 'old1', name: 'Ventas viejo', phone: '5215500000000', purgeAt: Date.now() + 5 * 3600000 }] }],
+    'GET /inbox/recoverable': () => [200, { numbers: [{ sessionId: 'old1', name: 'Ventas viejo', phone: '5215500000000', purgeAt: PURGE_AT }] }],
     'POST /provision': () => [500, { error: 'x' }],
   });
   const d = dom.window.document;
@@ -768,6 +770,9 @@ test('recuperar un número desvinculado: aparece solo si hay, precarga el númer
   rRec.dispatchEvent(new dom.window.Event('change'));
   assert.equal(d.getElementById('astra-phone').value, '5215500000000');
   assert.equal(d.getElementById('astra-name').value, 'Ventas viejo');
+  assert.match(sel.options[0].textContent, /Se puede recuperar hasta el 07\/03\/2031/);
+  assert.match(d.querySelector('.astra-md').textContent, /hasta el 07\/03\/2031/);
+  assert.doesNotMatch(d.querySelector('.astra-md').textContent, /24 h/);
   assert.match(d.querySelector('.astra-md').textContent, /mismo número \(\+5215500000000\)/);
   [...d.querySelectorAll('.astra-md button')].find((b) => b.textContent === 'Conectar').click();
   await tick(80);

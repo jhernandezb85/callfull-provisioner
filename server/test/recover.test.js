@@ -7,7 +7,7 @@ const { setup } = require('./helpers');
 const BODY = { accountId: 7, inboxName: 'Ventas', record: false, method: 'qr' };
 const ops = (ac) => ac.state.calls.map((c) => c.op);
 
-// Sesión desvinculada (su bandeja se borró) que AstraCalls guarda 24 h.
+// Sesión desvinculada (su bandeja se borró) que CallFull guarda el plazo que configura (30 días por defecto).
 function addOrphan(s, { sid = 'old1', accountId = 7, url, purgeIn = 3600000, name = 'Ventas viejo', phone = '5215500000000' } = {}) {
   s.ac.state.sessions.set(sid, { name, chatwoot: { url: url || s.cfg.chatwootUrl, account_id: accountId, inbox_id: 99 } });
   s.ac.state.orphans.push({
@@ -27,6 +27,7 @@ test('lista solo los números desvinculados de esta cuenta y este Chatwoot, vige
     assert.equal(r.status, 200);
     assert.deepEqual(r.json.numbers.map((n) => n.sessionId), ['mine']);
     assert.equal(r.json.numbers[0].phone, '5215500000000');
+    assert.ok(Number(r.json.numbers[0].purgeAt) > Date.now(), 'incluye purgeAt (ms) para mostrar la fecha límite');
   } finally { await s.close(); }
 });
 
@@ -54,7 +55,7 @@ test('cancelar una recuperación borra la bandeja nueva pero NO la sesión', asy
     const c = await s.call('DELETE', `/provision/${r.json.provisionId}`);
     assert.equal(c.json.state, 'cancelled');
     assert.ok(s.cw.state.calls.some((x) => x.method === 'DELETE'), 'borra la bandeja creada');
-    assert.ok(!ops(s.ac).includes('deleteSession'), 'la sesión sigue en su plazo de 24 h');
+    assert.ok(!ops(s.ac).includes('deleteSession'), 'la sesión sigue en el plazo que configura CallFull');
     assert.ok(s.ac.state.sessions.has('old1'));
   } finally { await s.close(); }
 });

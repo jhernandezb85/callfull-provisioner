@@ -144,7 +144,7 @@ function createApp({ cfg, provisioner, log, capiSender }) {
     }));
   }));
 
-  // números desvinculados de la cuenta que se pueden recuperar (24 h desde que se borró su bandeja)
+  // números desvinculados de la cuenta que se pueden recuperar (dentro del plazo que configura CallFull, 30 días por defecto)
   api.get('/inbox/recoverable', wrap(async (req, res) => {
     if (!limIpStatus(req.ip)) throw new HttpError(429, 'Demasiadas consultas. Espera unos segundos.', 'rate_limited');
     const devise = needDevise(req);
