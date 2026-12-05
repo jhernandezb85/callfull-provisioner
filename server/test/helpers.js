@@ -185,6 +185,8 @@ async function mockAstraCalls(opts = {}) {
       else if (req.method === 'POST' && sub === 'mcp-keys') op = 'createMcp';
       else if (req.method === 'DELETE' && sub.startsWith('mcp-keys/')) op = 'deleteMcp';
       else if (req.method === 'POST' && sub === 'pair') op = 'pair';
+      else if (req.method === 'POST' && sub === 'logout') op = 'logout';
+      else if (req.method === 'POST' && sub === 'chatwoot/release') op = 'release';
       else if (req.method === 'POST' && sub === 'pair-code') op = 'pairCode';
       else if (req.method === 'POST' && /^chatwoot\/messages\/\d+\/edit$/.test(sub)) op = 'editMessage';
     }
@@ -193,11 +195,20 @@ async function mockAstraCalls(opts = {}) {
     if (state.fail === op) return send(500, { error: 'boom ' + op });
     if (op === 'createSession') { const id = 'sess' + state.next++; state.sessions.set(id, { name: body.name }); return send(200, { id }); }
     if (op === 'orphans') return send(200, { orphans: state.orphans });
-    if (op === 'list') return send(200, { sessions: [...state.sessions].map(([id, s]) => ({ id, name: s.name, state: s.state || 'connecting', paired: !!s.paired, jid: s.jid || '' })) });
+    if (op === 'list') return send(200, { sessions: [...state.sessions].map(([id, s]) => ({ id, name: s.name, state: s.state || 'connecting', paired: !!s.paired, jid: s.jid || '', lastJid: s.lastJid || '', protected: !!s.protected })) });
     if (op === 'deleteSession') { state.sessions.delete(m[1]); return send(204); }
     const sess = m && state.sessions.get(m[1]);
     if (m && !sess && op !== 'deleteSession') return send(404, { error: 'no session' });
     if (op === 'pairCode') return send(200, { code: 'ABCD1234' });
+    if (op === 'logout') { sess.paired = false; sess.state = 'logged_out'; sess.jid = ''; return send(200, {}); }
+    if (op === 'release') {
+      // como CallFull: sin Chatwoot -> none; protegida -> pierde la config; normal -> desvinculada y huérfana
+      if (!sess.chatwoot || !sess.chatwoot.inbox_id) return send(200, { released: 'none' });
+      if (sess.protected) { sess.chatwoot = undefined; return send(200, { released: 'unlinked' }); }
+      const c = sess.chatwoot; sess.paired = false; sess.state = 'logged_out'; sess.jid = '';
+      state.orphans.push({ sessionId: m[1], name: sess.name, phone: String(sess.lastJid || '').split(/[:@]/)[0], chatwootUrl: c.url, accountId: c.account_id, orphanSince: Date.now(), purgeAt: Date.now() + 30 * 86400000 });
+      return send(200, { released: 'orphaned' });
+    }
     if (op === 'editMessage') { const [code, obj] = state.editResult || [200, { edited: true }]; return send(code, obj); }
     if (op === 'setChatwoot') {
       // igual que AstraCalls: parte de la config actual y conserva el token si viene vacío
@@ -210,7 +221,7 @@ async function mockAstraCalls(opts = {}) {
     }
     if (op === 'getChatwoot') {
       const c = sess.chatwoot || {};
-      return send(200, { chatwoot: { ...c, account_token: '', device_bot_token: '' }, device_bot: !!c.device_bot_token });
+      return send(200, { chatwoot: { ...c, account_token: '', device_bot_token: '' }, device_bot: !!c.device_bot_token, delivery_failing: !!sess.deliveryFailing });
     }
     if (op === 'setRecording') { sess.recording = !!(body && body.enabled); return send(200, { enabled: sess.recording }); }
     if (op === 'getRecording') return send(200, { enabled: !!sess.recording });

@@ -5,7 +5,7 @@ const assert = require('node:assert/strict');
 const { setup } = require('./helpers');
 
 const BODY = { accountId: 7, inboxName: 'Ventas', record: false, method: 'qr' };
-const ops = (ac) => ac.state.calls.map((c) => c.op);
+const ops = (ac) => ac.state.calls.map((c) => c.op).filter((o) => !['list', 'orphans', 'getChatwoot'].includes(o)); // sin lecturas
 
 // Sesión desvinculada (su bandeja se borró) que CallFull guarda el plazo que configura (30 días por defecto).
 function addOrphan(s, { sid = 'old1', accountId = 7, url, purgeIn = 3600000, name = 'Ventas viejo', phone = '5215500000000' } = {}) {

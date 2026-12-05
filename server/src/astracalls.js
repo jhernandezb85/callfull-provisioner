@@ -63,6 +63,21 @@ class AstraCallsClient {
     await this._req('DELETE', `/api/sessions/${encodeURIComponent(sid)}`, undefined, { allow404: true });
   }
 
+  /** Desvincula el número de la sesión (queda sin dispositivo; conserva su configuración). */
+  async logout(sid) {
+    this.auth.delete(sid);
+    await this._req('POST', `/api/sessions/${encodeURIComponent(sid)}/logout`, {}, { allow404: true });
+  }
+
+  /**
+   * La bandeja de esta sesión pasó a otro número: CallFull la desvincula y la deja en
+   * espera de borrado (recuperable). Devuelve { released: 'orphaned' | 'unlinked' | 'none' }.
+   */
+  async releaseChatwoot(sid) {
+    const r = await this._req('POST', `/api/sessions/${encodeURIComponent(sid)}/chatwoot/release`, {});
+    return (r.data && r.data.released) || 'none';
+  }
+
   async setChatwoot(sid, cfg) {
     await this._req('POST', `/api/sessions/${encodeURIComponent(sid)}/chatwoot`, cfg);
   }
@@ -87,7 +102,8 @@ class AstraCallsClient {
     if (r.status === 404) return null;
     if (!r.data || !r.data.chatwoot) return null;
     // device_bot: AstraCalls ya tiene el token del bot del celular (nunca lo devuelve)
-    return { ...r.data.chatwoot, device_bot: !!r.data.device_bot };
+    // delivery_failing: CallFull no logra entregar a Chatwoot (token inválido, webhook ausente...)
+    return { ...r.data.chatwoot, device_bot: !!r.data.device_bot, delivery_failing: !!r.data.delivery_failing };
   }
 
   async getRecording(sid) {

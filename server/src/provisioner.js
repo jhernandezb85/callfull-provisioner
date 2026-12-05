@@ -50,6 +50,18 @@ const SENT_ATTR_DEF = { key: SENT_ATTR, name: 'Meta · Venta enviada', type: 'te
 const DEVICE_BOT = { name: 'WhatsApp (celular)', description: 'Mensajes escritos desde el celular conectado a WhatsApp + Llamadas.' };
 const DEVICE_TITLE = '📱 Enviado desde el celular';
 
+/** Número (solo dígitos) de una sesión de CallFull: el actual o el último conectado. */
+function phoneOfSession(x) {
+  return String((x && (x.jid || x.lastJid)) || '').split(/[:@]/)[0];
+}
+
+/** Mismo número aunque cambie el prefijo del país (ej. 52 y 521): coinciden los últimos 10 dígitos. */
+function samePhone(a, b) {
+  if (!a || !b) return false;
+  if (a === b) return true;
+  return a.length >= 10 && b.length >= 10 && a.slice(-10) === b.slice(-10);
+}
+
 const PROFILE_CACHE_MS = 15000;
 const REPAIR_MIN_INTERVAL_MS = 20000;
 const QR_GRACE_MS = 8000;
@@ -193,12 +205,80 @@ class Provisioner {
     const { acct, token } = await this._adminToken(devise, accountId);
     if (!token) throw new HttpError(409, 'Tu usuario no tiene token de API disponible. Pide que se habilite "API y webhooks" en la cuenta.', 'no_api_token');
     const list = await this.cw.listInboxes(acct, token);
-    return {
-      inboxes: list
-        .filter((i) => this._isApiInbox(i) && !this._isAstraInbox(i))
-        // otherProvider: la bandeja viene de Evolution; al conectar, esa instancia se apaga
-        .map((i) => ({ id: Number(i.id), name: String(i.name || ''), otherProvider: !!this._evoInstance(i.webhook_url) })),
-    };
+    const out = [];
+    for (const i of list) {
+      if (!this._isApiInbox(i)) continue;
+      // webhook de AstraCalls pero sin sesión enlazada a esta bandeja (ej. un número conectado sin
+      // configuración de Chatwoot): no está conectada de verdad y se puede volver a conectar
+      const stale = this._isAstraInbox(i);
+      if (stale && (await this._isManaged(acct, i))) continue;
+      // otherProvider: la bandeja viene de Evolution; al conectar, esa instancia se apaga
+      out.push({ id: Number(i.id), name: String(i.name || ''), otherProvider: !!this._evoInstance(i.webhook_url), ...(stale ? { hadNumber: true } : {}) });
+    }
+    return { inboxes: out };
+  }
+
+  /** ¿La bandeja tiene webhook de AstraCalls Y una sesión configurada para esta cuenta, bandeja y Chatwoot? */
+  async _isManaged(acct, ib) {
+    const prefix = this.ac.publicUrl + '/api/sessions/';
+    const m = String(ib.webhook_url || '').slice(prefix.length).match(/^([A-Za-z0-9_-]{1,64})\/chatwoot\/webhook$/);
+    if (!m) return false;
+    let cfg = null;
+    try { cfg = await this.ac.getChatwootCfg(m[1]); } catch { cfg = null; }
+    return !!cfg && hostOf(cfg.url) === hostOf(this.cfg.chatwootUrl) && Number(cfg.account_id) === acct && Number(cfg.inbox_id) === Number(ib.id);
+  }
+
+  /** Sesiones de CallFull configuradas para enviar a esta bandeja (de esta cuenta y este Chatwoot). */
+  async _sessionsPointingAt(acct, inboxId) {
+    const base = hostOf(this.cfg.chatwootUrl);
+    const out = [];
+    const sessions = await this.ac.listSessions();
+    await Promise.all(sessions.map(async (x) => {
+      try {
+        const c = await this.ac.getChatwootCfg(x.id);
+        if (c && hostOf(c.url) === base && Number(c.account_id) === acct && Number(c.inbox_id) === Number(inboxId)) out.push(x.id);
+      } catch { /* sesión sin Chatwoot */ }
+    }));
+    return out;
+  }
+
+  /**
+   * Busca en CallFull el número que escribió el cliente, ANTES de emparejar. Devuelve null si no existe
+   * (o ya se limpió), o { kind, ... } con lo más relevante:
+   *  - same_account: tiene una bandeja activa en esta cuenta (inboxId, inboxName);
+   *  - other_account: lo usa otra cuenta u otro Chatwoot (nunca se dice cuál);
+   *  - recoverable: existe sin bandeja activa (huérfana dentro del plazo, o sin Chatwoot).
+   * reuseInboxId: la bandeja que el cliente está reconectando; su propia sesión vieja se puede recuperar.
+   */
+  async _classifyNumber(acct, token, digits, reuseInboxId) {
+    const sessions = (await this.ac.listSessions()).filter((x) => samePhone(phoneOfSession(x), digits));
+    if (!sessions.length) return null;
+    const orphans = await this.ac.listOrphans().catch(() => []);
+    const base = String(this.cfg.chatwootUrl || '').replace(/\/+$/, '');
+    const rank = { same_account: 3, other_account: 2, recoverable: 1 };
+    let best = null;
+    for (const x of sessions) {
+      const connected = !!x.paired && (x.state === 'open' || x.state === undefined);
+      const recoverable = (purgeAt) => ({ kind: 'recoverable', sessionId: String(x.id), name: String(x.name || ''), phone: phoneOfSession(x), connected, protected: !!x.protected, purgeAt: purgeAt || null });
+      let info;
+      const orphan = orphans.find((o) => String(o.sessionId) === String(x.id) && Number(o.purgeAt) > this.now());
+      if (orphan) {
+        const mine = Number(orphan.accountId) === acct && String(orphan.chatwootUrl || '').replace(/\/+$/, '') === base;
+        info = mine ? recoverable(Number(orphan.purgeAt)) : { kind: 'other_account' };
+      } else {
+        let cfg = null;
+        try { cfg = await this.ac.getChatwootCfg(x.id); } catch { cfg = null; }
+        if (!cfg || !cfg.url || !cfg.account_id || !cfg.inbox_id) info = recoverable(null);
+        else if (hostOf(cfg.url) === hostOf(this.cfg.chatwootUrl) && Number(cfg.account_id) === acct) {
+          let ib = null;
+          try { ib = await this.cw.getInbox(acct, token, Number(cfg.inbox_id)); } catch { ib = null; }
+          if (ib && !(reuseInboxId && Number(cfg.inbox_id) === Number(reuseInboxId))) info = { kind: 'same_account', inboxId: Number(cfg.inbox_id), inboxName: String(ib.name || '') };
+          else info = recoverable(null); // la bandeja ya no existe (la limpieza la va a marcar), o es la que se está reconectando
+        } else info = { kind: 'other_account' };
+      }
+      if (!best || rank[info.kind] > rank[best.kind]) best = info;
+    }
+    return best;
   }
 
   /** Sesiones huérfanas de ESTA cuenta y ESTE Chatwoot (dentro del plazo que configura CallFull, 30 días por defecto). */
@@ -227,7 +307,7 @@ class Provisioner {
     };
   }
 
-  async provision({ devise, accountId, inboxName, phone, record, method, importHistory, importHistoryDays, mirrorApi, deviceMode, existingInboxId, recoverSessionId, metaAds }) {
+  async provision({ devise, accountId, inboxName, phone, record, method, importHistory, importHistoryDays, mirrorApi, deviceMode, existingInboxId, recoverSessionId, asNew, metaAds }) {
     const histDays = clampDays(importHistoryDays);
     const acct = Number(accountId);
     if (!Number.isInteger(acct) || acct <= 0) throw new HttpError(400, 'Cuenta no válida.', 'bad_request');
@@ -263,6 +343,19 @@ class Provisioner {
     if (this.cfg.allowedAccountIds && !this.cfg.allowedAccountIds.has(acct)) {
       throw new HttpError(403, 'Esta cuenta no tiene habilitado WhatsApp + Llamadas. Contacta a soporte.', 'account_not_allowed');
     }
+    // ¿el número escrito ya existe en CallFull? (antes de crear nada)
+    const found = digits ? await this._classifyNumber(acct, token, digits, existingId) : null;
+    if (found && found.kind === 'same_account') {
+      throw new HttpError(409, `Este número ya está conectado en la bandeja «${found.inboxName}».`, 'number_in_inbox', { inboxId: found.inboxId, inboxName: found.inboxName });
+    }
+    if (found && found.kind === 'other_account') {
+      throw new HttpError(409, 'Este número ya está conectado en otra cuenta. Desconéctalo allí primero.', 'number_other_account');
+    }
+    if (found && found.kind === 'recoverable' && !recoverSid && !asNew) {
+      throw new HttpError(409, 'Este número ya estuvo conectado y todavía se puede recuperar, con su historial. ¿Quieres recuperarlo?', 'number_exists',
+        { sessionId: found.sessionId, phone: found.phone, connected: found.connected, ...(found.purgeAt ? { purgeAt: found.purgeAt } : {}) });
+    }
+
     // cupo: bandejas API de AstraCalls ya existentes en la cuenta
     const existing = (await this.cw.listInboxes(acct, token)).filter((i) => this._isAstraInbox(i)).length;
     if (existing >= this.cfg.maxSessionsPerAccount) {
@@ -281,7 +374,7 @@ class Provisioner {
       const ib = await this.cw.getInbox(acct, token, existingId);
       if (!ib) throw new HttpError(404, 'La bandeja no existe en esta cuenta.', 'inbox_not_found');
       if (!this._isApiInbox(ib)) throw new HttpError(400, 'Solo se pueden conectar bandejas de tipo API.', 'inbox_not_api');
-      if (this._isAstraInbox(ib)) throw new HttpError(409, 'Esa bandeja ya está conectada a WhatsApp + Llamadas.', 'inbox_already_managed');
+      if (this._isAstraInbox(ib) && (await this._isManaged(acct, ib))) throw new HttpError(409, 'Esa bandeja ya está conectada a WhatsApp + Llamadas.', 'inbox_already_managed');
       reuse = {
         id: existingId,
         identifier: ib.inbox_identifier || ib.identifier || '',
@@ -291,11 +384,30 @@ class Provisioner {
       name = sanitizeInboxName(ib.name) || name || 'WhatsApp';
     }
 
-    // número a recuperar: debe estar en espera de borrado y ser de ESTA cuenta y ESTE Chatwoot
+    // número a recuperar: en espera de borrado de ESTA cuenta y ESTE Chatwoot, o sin bandeja y con el mismo número escrito
     let recover = null;
     if (recoverSid) {
-      recover = (await this._orphansFor(acct)).find((o) => String(o.sessionId) === recoverSid && Number(o.purgeAt) > this.now()) || null;
+      const orphan = (await this._orphansFor(acct)).find((o) => String(o.sessionId) === recoverSid && Number(o.purgeAt) > this.now()) || null;
+      if (orphan) {
+        const live = (await this.ac.listSessions().catch(() => [])).find((x) => x.id === recoverSid);
+        recover = { ...orphan, connected: !!(live && live.paired && (live.state === 'open' || live.state === undefined)) };
+      } else if (found && found.kind === 'recoverable' && found.sessionId === recoverSid) {
+        recover = found;
+      }
       if (!recover) throw new HttpError(404, 'Ese número ya no se puede recuperar (venció el plazo o ya se recuperó).', 'recover_not_found');
+    }
+
+    // sesiones que dejan de enviar a esta bandeja cuando el número nuevo se conecte:
+    //  - las que ya estaban configuradas para ella (mover la bandeja a otro número);
+    //  - la sesión vieja del mismo número si el cliente eligió "Conectar como nuevo" (salvo que esté protegida)
+    const releases = new Map();
+    if (reuse) {
+      try {
+        for (const sid of await this._sessionsPointingAt(acct, reuse.id)) if (!recover || sid !== recover.sessionId) releases.set(sid, { sid, logoutIfIdle: false });
+      } catch { /* sin la lista: no se suelta nada */ }
+    }
+    if (found && found.kind === 'recoverable' && !recover && !found.protected) {
+      releases.set(found.sessionId, { sid: found.sessionId, logoutIfIdle: found.connected });
     }
 
     hist.push(t);
@@ -341,6 +453,8 @@ class Provisioner {
       if (record) await this.ac.setRecording(created.sid, true);
       // 6) Emparejamiento. AstraCalls ya arranca el QR al crear la sesión; para "code" se pide el código.
       //    La sesión recuperada estaba desvinculada: hay que pedirle un QR nuevo.
+      //    Si estaba conectada, primero se desvincula: escanear prueba que el teléfono es del cliente.
+      if (recover && recover.connected) await this.ac.logout(created.sid);
       if (method === 'code') code = await this.ac.pairCode(created.sid, digits);
       else if (recover) await this.ac.pair(created.sid);
     } catch (e) {
@@ -355,6 +469,7 @@ class Provisioner {
     const created_at = this.now();
     this.items.set(id, {
       id, ownerUid: profile.id, accountId: acct, sid: created.sid, inboxId: created.inboxId, reuse, recovered: !!recover,
+      releases: [...releases.values()].filter((r) => r.sid !== created.sid),
       method, code, record: !!record, phone: digits, token, createdAt: created_at,
       expiresAt: created_at + this.cfg.ttlMs, lastPair: created_at, connected: false, connectedPhone: '', cancelled: false,
     });
@@ -509,6 +624,8 @@ class Provisioner {
       importHistory: !!cfg.import_history,
       importHistoryDays: clampDays(cfg.import_history_days),
       mcpEndpoint: this.ac.mcpEndpoint(),
+      // CallFull no logra entregar a Chatwoot (token inválido, webhook ausente...): el cliente solo ve un aviso
+      problem: !!cfg.delivery_failing,
     };
   }
 
@@ -737,17 +854,27 @@ class Provisioner {
   async status(id, devise) {
     const item = await this._authorized(id, devise);
     const base = { inboxId: item.inboxId, accountId: item.accountId, ...(item.warning ? { warning: item.warning } : {}) };
-    if (item.cancelled) return { state: 'cancelled', ...base };
+    if (item.cancelled) return item.mismatch ? { state: 'mismatch', scannedPhone: item.mismatch, ...base } : { state: 'cancelled', ...base };
     if (this.now() > item.expiresAt && !item.connected) return { state: 'expired', ...base };
     if (item.connected) return { state: 'connected', connectedPhone: item.connectedPhone, ...base };
 
     const auth = await this.ac.getAuth(item.sid);
     if (auth.paired && (auth.state === 'open' || auth.state === undefined)) {
+      const scanned = String(auth.jid || '').split(/[:@]/)[0] || '';
+      // el teléfono que se vinculó no es el número que escribió el cliente: se desvincula y se revierte todo
+      if (item.phone && scanned && !samePhone(item.phone, scanned)) {
+        item.mismatch = scanned;
+        try { await this.ac.logout(item.sid); } catch { /* se revierte igual */ }
+        await this._discard(item);
+        this.log.warn('provision revertida: el número escaneado no coincide', { provisionId: id, accountId: item.accountId });
+        return { state: 'mismatch', scannedPhone: scanned, ...base };
+      }
       item.connected = true;
-      item.connectedPhone = String(auth.jid || '').split(/[:@]/)[0] || '';
+      item.connectedPhone = scanned;
       item.token = null; // ya no se necesita para revertir
       this.log.info('provision conectada', { provisionId: id, accountId: item.accountId });
       if (item.reuse && item.reuse.evoInstance) this._shutdownEvolution(item);
+      await this._releaseOld(item);
       return { state: 'connected', connectedPhone: item.connectedPhone, ...base };
     }
 
@@ -765,6 +892,26 @@ class Provisioner {
     }
     if (auth.qr) return { state: 'qr', qr: auth.qr, ...base };
     return { state: 'starting', ...base };
+  }
+
+  /**
+   * El número nuevo ya quedó vinculado: las sesiones viejas que enviaban a la misma bandeja se
+   * desenlazan en CallFull (pasan a limpieza y se pueden recuperar mientras dure el plazo).
+   * Nunca deben quedar dos sesiones enviando a la misma bandeja. Best-effort: si falla, se registra.
+   */
+  async _releaseOld(item) {
+    const list = item.releases || [];
+    item.releases = [];
+    for (const r of list) {
+      try {
+        const mode = await this.ac.releaseChatwoot(r.sid);
+        // sin Chatwoot no hay limpieza: si seguía vinculada con el mismo número, se desvincula para que no duplique
+        if (mode === 'none' && r.logoutIfIdle) await this.ac.logout(r.sid);
+        this.log.info('sesión vieja soltada de la bandeja', { accountId: item.accountId, inboxId: item.inboxId, released: mode });
+      } catch (e) {
+        this.log.warn('no se pudo soltar la sesión vieja; revisa CallFull', { accountId: item.accountId, inboxId: item.inboxId, step: e instanceof HttpError ? e.code : 'internal' });
+      }
+    }
   }
 
   /**

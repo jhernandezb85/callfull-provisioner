@@ -325,6 +325,11 @@ test('ajustes de bandeja sin conectar: tarjeta "Conectar este número" que abre 
   assert.equal(d.getElementById('astra-recover').closest('div').parentNode.style.display, 'none', 'sin recuperar números');
   assert.equal(md.querySelector('.astra-alert').style.display, '', 'aviso de otro proveedor');
   [...md.querySelectorAll('button')].find((b) => b.textContent === 'Conectar').click();
+  await tick(40);
+  assert.match(md.querySelector('.astra-err').textContent, /Escribe tu número de WhatsApp/, 'el número es obligatorio');
+  assert.ok(!calls.some((c) => c.key === 'POST /provision'), 'sin número no se envía nada');
+  d.getElementById('astra-phone').value = '5215512345678';
+  [...md.querySelectorAll('button')].find((b) => b.textContent === 'Conectar').click();
   await tick(80);
   const b = calls.find((c) => c.key === 'POST /provision').body;
   assert.equal(b.existingInboxId, 14);
@@ -910,4 +915,93 @@ test('bandeja desconectada: botón "Reconectar" abre el modal en el paso de mét
   assert.ok(card, 'tarjeta redibujada');
   assert.match(card.textContent, /Conectado · \+5215550001234/);
   assert.ok(![...card.querySelectorAll('button')].some((b) => b.textContent === 'Reconectar'));
+});
+
+// ---------- T27: número que ya existe, teléfono distinto, conexión rota ----------
+
+async function openFilled(routes) {
+  const dom = boot('https://crm.example.com/app/accounts/7/settings/inboxes/new', PAGE, COOKIE);
+  await tick();
+  const calls = mockApi(dom, { 'GET /inbox/available': () => [200, { inboxes: [] }], 'GET /inbox/recoverable': () => [200, { numbers: [] }], ...routes });
+  const d = dom.window.document;
+  d.querySelector('[data-astra-card]').click();
+  await tick(50);
+  d.getElementById('astra-phone').value = '5215512345678';
+  const click = (txt) => [...d.querySelectorAll('.astra-md button')].find((b) => b.textContent === txt).click();
+  return { dom, d, calls, click };
+}
+
+test('número que ya existe sin bandeja: pregunta y "Recuperar" reenvía con esa sesión', async () => {
+  let n = 0;
+  const { dom, d, calls, click } = await openFilled({
+    'POST /provision': () => (n++ === 0
+      ? [409, { error: 'Este número ya estuvo conectado y todavía se puede recuperar, con su historial. ¿Quieres recuperarlo?', code: 'number_exists', sessionId: 'old1', connected: false }]
+      : [500, { error: 'x' }]),
+  });
+  click('Conectar');
+  await tick(80);
+  const box = d.querySelector('.astra-md');
+  assert.match(box.textContent, /todavía se puede recuperar, con su historial\. ¿Quieres recuperarlo\?/);
+  assert.deepEqual([...box.querySelectorAll('button')].map((b) => b.textContent), ['Cancelar', 'Conectar como nuevo', 'Recuperar']);
+  click('Recuperar');
+  await tick(80);
+  const posts = calls.filter((c) => c.key === 'POST /provision');
+  assert.equal(posts.length, 2);
+  assert.equal(posts[1].body.recoverSessionId, 'old1');
+  assert.equal(posts[1].body.phone, '5215512345678');
+  dom.window.close();
+});
+
+test('número que ya existe sin bandeja: "Conectar como nuevo" reenvía con asNew y sin recuperar', async () => {
+  let n = 0;
+  const { dom, calls, click } = await openFilled({
+    'POST /provision': () => (n++ === 0 ? [409, { error: 'x', code: 'number_exists', sessionId: 'old1' }] : [500, { error: 'x' }]),
+  });
+  click('Conectar');
+  await tick(80);
+  click('Conectar como nuevo');
+  await tick(80);
+  const b = calls.filter((c) => c.key === 'POST /provision')[1].body;
+  assert.equal(b.asNew, true);
+  assert.equal(b.recoverSessionId, undefined);
+  dom.window.close();
+});
+
+test('número ya conectado en una bandeja de la cuenta u otra cuenta: mensaje claro', async () => {
+  const a = await openFilled({ 'POST /provision': () => [409, { error: 'Este número ya está conectado en la bandeja «Soporte».', code: 'number_in_inbox', inboxId: 55, inboxName: 'Soporte' }] });
+  a.click('Conectar');
+  await tick(80);
+  assert.match(a.d.querySelector('.astra-md').textContent, /ya está conectado en la bandeja «Soporte»/);
+  assert.ok([...a.d.querySelectorAll('.astra-md button')].some((b) => b.textContent === 'Ir a esa bandeja'));
+  a.dom.window.close();
+  const o = await openFilled({ 'POST /provision': () => [409, { error: 'Este número ya está conectado en otra cuenta. Desconéctalo allí primero.', code: 'number_other_account' }] });
+  o.click('Conectar');
+  await tick(80);
+  assert.match(o.d.querySelector('.astra-md').textContent, /ya está conectado en otra cuenta\. Desconéctalo allí primero\./);
+  o.dom.window.close();
+});
+
+test('el número escaneado no coincide: se muestra el aviso con el número escaneado', async () => {
+  const { dom, d, click } = await openFilled({
+    'POST /provision': () => [201, { provisionId: 'p1' }],
+    'GET /provision/p1/status': () => [200, { state: 'mismatch', scannedPhone: '5219999999999' }],
+  });
+  click('Conectar');
+  await tick(150);
+  assert.match(d.querySelector('.astra-md').textContent, /El número escaneado \(\+5219999999999\) no coincide con el que escribiste\./);
+  dom.window.close();
+});
+
+test('tarjeta de la bandeja: con problem muestra el aviso de conexión rota y sin él no', async () => {
+  for (const problem of [true, false]) {
+    const dom = boot('https://crm.example.com/app/accounts/1/settings/inboxes/38/configuration', SETTINGS_PAGE(), COOKIE);
+    mockApi(dom, { 'GET /inbox/settings': () => [200, { ...MANAGED, problem }], 'GET /inbox/mcp-keys': () => [200, { endpoint: 'x', max: 1, keys: [] }] });
+    const d = dom.window.document;
+    d.body.appendChild(d.createElement('i'));
+    await tick(200);
+    const card = d.querySelector('[data-astra-inbox="1/38"]');
+    assert.ok(card);
+    assert.equal(/Hay un problema con la conexión de este número\. Contacta a soporte\./.test(card.textContent), problem);
+    dom.window.close();
+  }
 });

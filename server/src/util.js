@@ -4,10 +4,11 @@ const crypto = require('node:crypto');
 
 /** Error con código HTTP y mensaje seguro (en español) para el cliente. */
 class HttpError extends Error {
-  constructor(status, message, code) {
+  constructor(status, message, code, extra) {
     super(message);
     this.status = status;
     this.code = code || 'error';
+    this.extra = extra || null; // datos seguros para el cliente (ej. la bandeja que ya tiene el número)
   }
 }
 

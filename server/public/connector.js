@@ -381,7 +381,7 @@
     return fetch(PROV + path, { method: method, headers: headers, body: body ? JSON.stringify(body) : undefined, credentials: 'omit' })
       .then(function (r) {
         return r.json().catch(function () { return {}; }).then(function (j) {
-          if (!r.ok) throw Object.assign(new Error(j.error || 'Ocurrió un error inesperado.'), { status: r.status, code: j.code });
+          if (!r.ok) throw Object.assign(new Error(j.error || 'Ocurrió un error inesperado.'), { status: r.status, code: j.code, data: j });
           return j;
         });
       }, function () { throw Object.assign(new Error('No se pudo conectar con el servicio de conexión. Revisa tu internet e inténtalo de nuevo.'), { status: 0 }); });
@@ -607,6 +607,7 @@
       if (recovering && !recId) msg = 'Elige el número que quieres recuperar.';
       else if (useExisting && !exId) msg = 'Elige la bandeja existente que quieres conectar.';
       else if (!useExisting && !n) msg = 'Escribe un nombre para la bandeja.';
+      else if (!digits) msg = 'Escribe tu número de WhatsApp con código de país (ej. 5215512345678).';
       else if (p && (digits.length < 8 || digits.length > 15 || !/^\+?[\d\s\-()]+$/.test(p))) msg = 'El número no es válido: usa solo dígitos con código de país (ej. 5215512345678).';
       else if (method === 'code' && !digits) msg = 'Para el código de 8 caracteres necesitas escribir tu número con código de país.';
       if (msg) { err.textContent = msg; err.style.display = ''; return; }
@@ -729,7 +730,8 @@
       accountId: modal.accountId, inboxName: form.name, phone: form.phone, record: form.record, method: form.method,
       mirrorApi: !!form.mirrorApi, metaAds: form.metaAds === true, importHistory: !!form.importHistory, importHistoryDays: form.importHistoryDays || 30,
       existingInboxId: form.existingInboxId || undefined,
-      recoverSessionId: form.recoverSessionId || undefined
+      recoverSessionId: form.recoverSessionId || undefined,
+      asNew: form.asNew === true ? true : undefined
     })
       .then(function (r) {
         if (!modal || modal.stopped) {
@@ -742,7 +744,44 @@
         modal.failures = 0;
         poll();
       })
-      .catch(function (e) { if (modal && !modal.stopped) renderError(e.message, form); });
+      .catch(function (e) {
+        if (!modal || modal.stopped) return;
+        if (e && e.code === 'number_exists' && e.data && e.data.sessionId) return renderNumberExists(e.data, form);
+        if (e && e.code === 'number_in_inbox' && e.data && e.data.inboxId) return renderNumberInInbox(e, form);
+        renderError(e.message, form);
+      });
+  }
+
+  /** El número ya existe en CallFull sin bandeja: recuperarlo (con su historial) o conectarlo como nuevo. */
+  function renderNumberExists(data, form) {
+    var again = function (patch) {
+      var f = {};
+      Object.keys(form).forEach(function (k) { f[k] = form[k]; });
+      Object.keys(patch).forEach(function (k) { f[k] = patch[k]; });
+      start(f);
+    };
+    setBox([
+      el('h2', { text: 'Este número ya estuvo conectado' }),
+      el('p', { text: 'Este número ya estuvo conectado y todavía se puede recuperar, con su historial. ¿Quieres recuperarlo?' }),
+      el('div', { class: 'astra-row' }, [
+        el('button', { class: 'astra-b', type: 'button', text: 'Cancelar', onclick: closeModal }),
+        el('button', { class: 'astra-b', type: 'button', text: 'Conectar como nuevo', onclick: function () { again({ asNew: true, recoverSessionId: null }); } }),
+        el('button', { class: 'astra-b astra-pri', type: 'button', text: 'Recuperar', onclick: function () { again({ recoverSessionId: data.sessionId, asNew: false }); } })
+      ])
+    ], true);
+  }
+
+  /** El número ya está conectado en otra bandeja de esta cuenta: se dice cuál y se ofrece ir a ella. */
+  function renderNumberInInbox(e, form) {
+    var target = '/app/accounts/' + modal.accountId + '/settings/inboxes/' + encodeURIComponent(e.data.inboxId);
+    setBox([
+      el('h2', { text: 'Este número ya está conectado' }),
+      el('div', { class: 'astra-err', text: e.message }),
+      el('div', { class: 'astra-row' }, [
+        el('button', { class: 'astra-b', type: 'button', text: 'Cerrar', onclick: closeModal }),
+        el('button', { class: 'astra-b astra-pri', type: 'button', text: 'Ir a esa bandeja', onclick: function () { window.location.assign(target); } })
+      ])
+    ], true);
   }
 
   var lastShown = '';
@@ -783,6 +822,7 @@
         if (modal !== cur || cur.stopped) return;
         cur.failures = 0;
         if (st.state === 'connected') return renderDone(st);
+        if (st.state === 'mismatch') return renderError('El número escaneado (+' + (st.scannedPhone || '') + ') no coincide con el que escribiste.', cur.form);
         if (st.state === 'expired' || st.state === 'cancelled') {
           return renderError(st.state === 'expired' ? 'El tiempo para vincular el dispositivo expiró. Inténtalo de nuevo.' : 'La conexión fue cancelada.', cur.form);
         }
@@ -935,6 +975,10 @@
       class: 'astra-b astra-pri', type: 'button', text: 'Reconectar', style: 'margin-left:10px;padding:2px 12px;font-size:12px',
       onclick: function () { openReconnect(accountId, inboxId); }
     });
+    var problem = data.problem ? el('div', { class: 'astra-alert', role: 'alert' }, [
+      el('span', { class: 'astra-alert-i', 'aria-hidden': 'true', text: '⚠' }),
+      el('span', { text: 'Hay un problema con la conexión de este número. Contacta a soporte.' })
+    ]) : null;
     var rec = el('input', { type: 'checkbox' }); rec.checked = !!data.recording;
     var mirror = el('input', { type: 'checkbox' }); mirror.checked = !!data.mirrorApi;
     var ticks = el('input', { type: 'checkbox' }); ticks.checked = !!data.readReceipts;
@@ -1135,6 +1179,7 @@
     [
       el('h2', null, ['WhatsApp + Llamadas', pill, reconnectBtn]),
       el('p', { text: 'Opciones de esta bandeja en AstraCalls. Los cambios se guardan al instante.' }),
+      problem,
       el('label', { class: 'astra-ck' }, [rec, 'Grabar llamadas']),
       el('label', { class: 'astra-ck' }, [ticks, 'Mostrar checks de entregado y leído']),
       el('div', { class: 'astra-h astra-ind', text: 'Tus mensajes muestran cuándo le llegaron al cliente y cuándo los leyó. Si un mensaje no sale, verás el motivo y podrás reenviarlo.' }),
@@ -1162,7 +1207,7 @@
       mcpErr,
       created,
       keysBox
-    ].forEach(function (n) { card.appendChild(n); });
+    ].forEach(function (n) { if (n) card.appendChild(n); });
     loadKeys();
     return card;
   }

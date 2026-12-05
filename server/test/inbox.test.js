@@ -107,7 +107,7 @@ test('leer y cambiar la configuración de una bandeja conectada', async () => {
       managed: true, connected: true, phone: '5215512345678', recording: false,
       mirrorApi: false, deviceMode: 'open', deviceBot: true, readReceipts: true, contactDelete: 'note',
       conversationStatus: 'open', archiveSync: 'off', readMessages: false, alwaysOnline: false,
-      importHistory: false, importHistoryDays: 30, mcpEndpoint: 'https://calls.example.com/mcp',
+      importHistory: false, importHistoryDays: 30, mcpEndpoint: 'https://calls.example.com/mcp', problem: false,
     });
 
     // conversaciones nuevas pendientes (Captain), leer automáticamente y siempre en línea

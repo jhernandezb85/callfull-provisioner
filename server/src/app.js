@@ -121,6 +121,7 @@ function createApp({ cfg, provisioner, log, capiSender }) {
       deviceMode: typeof b.deviceMode === 'string' ? b.deviceMode : undefined,
       existingInboxId: b.existingInboxId,
       recoverSessionId: b.recoverSessionId,
+      asNew: b.asNew === true,
       metaAds: b.metaAds === true,
     });
     res.status(201).json(out);
@@ -273,7 +274,7 @@ function createApp({ cfg, provisioner, log, capiSender }) {
   // Errores: mensajes seguros en español, sin detalles internos
   // eslint-disable-next-line no-unused-vars
   app.use((err, req, res, next) => {
-    if (err instanceof HttpError) return res.status(err.status).json({ error: err.message, code: err.code });
+    if (err instanceof HttpError) return res.status(err.status).json({ error: err.message, code: err.code, ...(err.extra || {}) });
     if (err && (err.type === 'entity.parse.failed' || err.type === 'entity.too.large')) {
       return res.status(400).json({ error: 'La solicitud no es válida.', code: 'bad_request' });
     }

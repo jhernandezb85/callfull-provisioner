@@ -6,7 +6,7 @@ const { setup, DEVISE, USER_TOKEN, SECRET_API_KEY } = require('./helpers');
 const { normalizePhone, sanitizeInboxName } = require('../src/util');
 
 const BODY = { accountId: 7, inboxName: 'Ventas', phone: '+52 55 1234 5678', record: true, method: 'qr' };
-const ops = (ac) => ac.state.calls.map((c) => c.op);
+const ops = (ac) => ac.state.calls.map((c) => c.op).filter((o) => !['list', 'orphans', 'getChatwoot'].includes(o)); // sin lecturas
 
 test('validación de teléfono y nombre', () => {
   assert.equal(normalizePhone('+52 55 1234 5678'), '525512345678');
@@ -39,7 +39,7 @@ test('flujo feliz (QR): orden de pasos, webhook y config de Chatwoot', async () 
     assert.equal(cfg.import_history, false);
     assert.equal(cfg.url, s.cfg.chatwootUrl);
     assert.deepEqual(s.ac.state.calls.find((c) => c.op === 'setRecording').body, { enabled: true });
-    assert.equal(s.ac.state.calls[0].body.name, 'Ventas');
+    assert.equal(s.ac.state.calls.find((c) => c.op === 'createSession').body.name, 'Ventas');
 
     // estado: sin QR todavía
     let st = await s.call('GET', `/provision/${r.json.provisionId}/status`);
@@ -168,7 +168,7 @@ test('cancelar revierte lo creado; no se puede cancelar una conectada', async ()
     assert.equal(st.json.state, 'cancelled');
 
     const r2 = await s.call('POST', '/provision', { body: BODY });
-    s.astracalls._onEvent({ type: 'session-list', sessions: [{ id: 'sess2', state: 'open', paired: true, jid: '1:2@s.whatsapp.net' }] });
+    s.astracalls._onEvent({ type: 'session-list', sessions: [{ id: 'sess2', state: 'open', paired: true, jid: '5215512345678:2@s.whatsapp.net' }] });
     await s.call('GET', `/provision/${r2.json.provisionId}/status`);
     const c2 = await s.call('DELETE', `/provision/${r2.json.provisionId}`);
     assert.equal(c2.json.state, 'connected');
@@ -239,11 +239,11 @@ test('límite MAX_SESSIONS_PER_ACCOUNT (def. 1) → 409 sin crear nada', async (
   const s = await setup();
   try {
     assert.equal((await s.call('POST', '/provision', { body: BODY })).status, 201);
-    const before = s.ac.state.calls.length;
+    const before = ops(s.ac).length;
     const r = await s.call('POST', '/provision', { body: { ...BODY, inboxName: 'Otra' } });
     assert.equal(r.status, 409);
     assert.equal(r.json.error, 'Alcanzaste el límite de números de tu plan.');
-    assert.equal(s.ac.state.calls.length, before);
+    assert.equal(ops(s.ac).length, before);
     assert.equal(s.cw.state.inboxes.size, 1);
   } finally { await s.close(); }
 });
@@ -332,6 +332,8 @@ function seedInboxes(s) {
   s.cw.state.inboxes.set(50, { name: 'WhatsApp Ventas', channel: { type: 'api', webhook_url: 'https://evo.example.com/chatwoot/webhook/x' } });
   s.cw.state.inboxes.set(51, { name: 'Correo', channelType: 'Channel::Email', channel: {} });
   s.cw.state.inboxes.set(52, { name: 'Ya conectada', channel: { type: 'api', webhook_url: 'https://calls.example.com/api/sessions/sessX/chatwoot/webhook' } });
+  // sesión realmente enlazada a la bandeja 52 (cuenta 7, este Chatwoot)
+  s.ac.state.sessions.set('sessX', { name: 'X', chatwoot: { url: s.cfg.chatwootUrl, account_id: 7, inbox_id: 52 } });
 }
 
 test('bandejas disponibles: solo las de tipo API no conectadas a AstraCalls', async () => {
@@ -354,7 +356,7 @@ test('bandeja existente: cambia el webhook, no crea bandeja y no importa histori
     assert.equal(r.status, 201);
     assert.equal(s.cw.state.calls.filter((c) => c.method === 'POST' && /\/inboxes$/.test(c.path)).length, 0, 'no crea bandeja');
     assert.equal(s.cw.state.inboxes.get(50).channel.webhook_url, 'https://calls.example.com/api/sessions/sess1/chatwoot/webhook');
-    assert.equal(s.ac.state.calls[0].body.name, 'WhatsApp Ventas');
+    assert.equal(s.ac.state.calls.find((c) => c.op === 'createSession').body.name, 'WhatsApp Ventas');
     const cfg = s.ac.state.calls.find((c) => c.op === 'setChatwoot').body;
     assert.equal(cfg.inbox_id, 50);
     assert.equal(cfg.inbox_identifier, 'ident-50');
