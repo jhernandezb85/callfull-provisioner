@@ -286,6 +286,8 @@
   var ADS_LABEL = 'Recibir datos de anuncios de Meta';
   var READ_HINT = 'Marca como leído todo lo que llega, aunque nadie lo haya visto. Si lo dejas apagado, los mensajes se marcan como leídos cuando alguien responde desde el CRM.';
   var ONLINE_HINT = 'El número aparece "en línea" todo el tiempo. Ojo: mientras está encendido, el celular deja de recibir notificaciones de WhatsApp.';
+  var GROUPS_LABEL = 'Sincronizar grupos';
+  var GROUPS_HINT = 'Los mensajes de tus grupos de WhatsApp aparecen en el CRM: una conversación por grupo, con el nombre de quien escribe.';
   var MIRROR_HINT ='Aparecen como notas privadas, para que tu equipo vea lo que envían tus automatizaciones sin abrir conversaciones pendientes.';
 
   var CSS = [
@@ -426,6 +428,8 @@
     rec.checked = prev.record !== false;
     var mirror = el('input', { type: 'checkbox', id: 'astra-mirror' });
     mirror.checked = prev.mirrorApi === true;
+    var groups = el('input', { type: 'checkbox', id: 'astra-groups' });
+    groups.checked = prev.groups !== false;
     var hist = el('input', { type: 'checkbox', id: 'astra-hist' });
     hist.checked = prev.importHistory === true;
     // anuncios de Meta: atributos de la cuenta (se crean al conectar). Si ya existen, activado y bloqueado.
@@ -613,7 +617,7 @@
       if (msg) { err.textContent = msg; err.style.display = ''; return; }
       start({
         name: n, phone: digits, record: rec.checked, method: method,
-        mirrorApi: mirror.checked, importHistory: !useExisting && hist.checked, importHistoryDays: Number(histDays.value),
+        mirrorApi: mirror.checked, groups: groups.checked, importHistory: !useExisting && hist.checked, importHistoryDays: Number(histDays.value),
         metaAds: ads.checked && !ads.disabled,
         existingInboxId: exId || null,
         recoverSessionId: recId || null,
@@ -633,6 +637,8 @@
       el('label', { class: 'astra-ck' }, [rec, 'Grabar llamadas']),
       el('label', { class: 'astra-ck' }, [mirror, 'Mostrar en el CRM los mensajes enviados por API (ej. n8n)']),
       el('div', { class: 'astra-h astra-ind', text: MIRROR_HINT }),
+      el('label', { class: 'astra-ck' }, [groups, GROUPS_LABEL]),
+      el('div', { class: 'astra-h astra-ind', text: GROUPS_HINT }),
       el('label', { class: 'astra-ck' }, [ads, ADS_LABEL]),
       adsNote,
       histBox,
@@ -728,7 +734,7 @@
     renderLoading('Creando la conexión…');
     api('POST', '/provision', {
       accountId: modal.accountId, inboxName: form.name, phone: form.phone, record: form.record, method: form.method,
-      mirrorApi: !!form.mirrorApi, metaAds: form.metaAds === true, importHistory: !!form.importHistory, importHistoryDays: form.importHistoryDays || 30,
+      mirrorApi: !!form.mirrorApi, groups: form.groups !== false, metaAds: form.metaAds === true, importHistory: !!form.importHistory, importHistoryDays: form.importHistoryDays || 30,
       existingInboxId: form.existingInboxId || undefined,
       recoverSessionId: form.recoverSessionId || undefined,
       asNew: form.asNew === true ? true : undefined
@@ -981,6 +987,7 @@
     ]) : null;
     var rec = el('input', { type: 'checkbox' }); rec.checked = !!data.recording;
     var mirror = el('input', { type: 'checkbox' }); mirror.checked = !!data.mirrorApi;
+    var groups = el('input', { type: 'checkbox' }); groups.checked = !!data.groups;
     var ticks = el('input', { type: 'checkbox' }); ticks.checked = !!data.readReceipts;
     var hist = el('input', { type: 'checkbox' }); hist.checked = !!data.importHistory;
     var days = daysSelect('astra-inbox-days', data.importHistoryDays || 30);
@@ -1070,7 +1077,7 @@
     archBox.appendChild(el('div', { class: 'astra-h astra-ind', text: ARCHIVE_HINT }));
     var readAll = el('input', { type: 'checkbox' }); readAll.checked = !!data.readMessages;
     var online = el('input', { type: 'checkbox' }); online.checked = !!data.alwaysOnline;
-    var inputs = [rec, ticks, mirror, hist, days, readAll, online].concat(modeRadios, delRadios, convRadios, archRadios);
+    var inputs = [rec, ticks, mirror, groups, hist, days, readAll, online].concat(modeRadios, delRadios, convRadios, archRadios);
 
     function save(patch, revert) {
       inputs.forEach(function (n) { n.disabled = true; });
@@ -1086,6 +1093,7 @@
     }
     rec.addEventListener('change', function () { save({ recording: rec.checked }, function () { rec.checked = !rec.checked; }); });
     mirror.addEventListener('change', function () { save({ mirrorApi: mirror.checked }, function () { mirror.checked = !mirror.checked; }); });
+    groups.addEventListener('change', function () { save({ groups: groups.checked }, function () { groups.checked = !groups.checked; }); });
     ticks.addEventListener('change', function () { save({ readReceipts: ticks.checked }, function () { ticks.checked = !ticks.checked; }); });
     readAll.addEventListener('change', function () { save({ readMessages: readAll.checked }, function () { readAll.checked = !readAll.checked; }); });
     online.addEventListener('change', function () { save({ alwaysOnline: online.checked }, function () { online.checked = !online.checked; }); });
@@ -1193,6 +1201,8 @@
       delBox,
       el('label', { class: 'astra-ck' }, [mirror, 'Mostrar en el CRM los mensajes enviados por API (ej. n8n)']),
       el('div', { class: 'astra-h astra-ind', text: MIRROR_HINT }),
+      el('label', { class: 'astra-ck' }, [groups, GROUPS_LABEL]),
+      el('div', { class: 'astra-h astra-ind', text: GROUPS_HINT }),
       el('label', { class: 'astra-ck' }, [readAll, 'Leer mensajes automáticamente']),
       el('div', { class: 'astra-h astra-ind', text: READ_HINT }),
       el('label', { class: 'astra-ck' }, [online, 'Siempre en línea']),

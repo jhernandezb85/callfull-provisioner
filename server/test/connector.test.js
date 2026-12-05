@@ -211,6 +211,15 @@ test('ajustes de bandeja: muestra la tarjeta, guarda opciones y gestiona llaves 
   await tick(80);
   const put = calls.find((c) => c.key === 'PUT /inbox/settings');
   assert.deepEqual(put.body, { mirrorApi: true, accountId: 1, inboxId: 38 });
+  assert.match(card.textContent, /Los mensajes de tus grupos de WhatsApp aparecen en el CRM: una conversación por grupo, con el nombre de quien escribe\./);
+  const groupsBox = boxFor(/Sincronizar grupos/);
+  assert.equal(groupsBox.checked, false);
+  groupsBox.checked = true; groupsBox.dispatchEvent(new dom.window.Event('change'));
+  await tick(80);
+  assert.deepEqual(calls.filter((c) => c.key === 'PUT /inbox/settings').pop().body, { groups: true, accountId: 1, inboxId: 38 });
+  groupsBox.checked = false; groupsBox.dispatchEvent(new dom.window.Event('change'));
+  await tick(80);
+  assert.deepEqual(calls.filter((c) => c.key === 'PUT /inbox/settings').pop().body, { groups: false, accountId: 1, inboxId: 38 });
   const ticksBox = boxFor(/checks de entregado/);
   ticksBox.checked = true; ticksBox.dispatchEvent(new dom.window.Event('change'));
   await tick(80);
@@ -369,6 +378,22 @@ test('el modal envía historial y espejo de API', async () => {
   assert.equal(b.importHistory, true);
   assert.equal(b.importHistoryDays, 90);
   assert.equal(b.mirrorApi, true);
+  assert.equal(b.groups, true, 'Sincronizar grupos viene marcada por defecto');
+  dom.window.close();
+});
+
+test('el modal envía groups false si se desmarca la casilla', async () => {
+  const dom = boot('https://crm.example.com/app/accounts/7/settings/inboxes/new', PAGE, COOKIE);
+  await tick();
+  const calls = mockApi(dom, { 'POST /provision': () => [500, { error: 'x' }] });
+  const d = dom.window.document;
+  d.querySelector('[data-astra-card]').click();
+  d.getElementById('astra-phone').value = '5215512345678';
+  assert.match(d.querySelector('.astra-md').textContent, /Sincronizar grupos/);
+  d.getElementById('astra-groups').checked = false;
+  [...d.querySelectorAll('.astra-md button')].find((b) => b.textContent === 'Conectar').click();
+  await tick(80);
+  assert.equal(calls.find((c) => c.key === 'POST /provision').body.groups, false);
   dom.window.close();
 });
 
@@ -403,7 +428,7 @@ test('flujo completo con cookie devise: envía headers, muestra QR y luego ¡Lis
   const body = JSON.parse(seen[0].body);
   assert.deepEqual(body, {
     accountId: 7, inboxName: 'Ventas', phone: '525512345678', record: true, method: 'qr',
-    mirrorApi: false, metaAds: false, importHistory: false, importHistoryDays: 30,
+    mirrorApi: false, groups: true, metaAds: false, importHistory: false, importHistoryDays: 30,
   });
   assert.ok(d.querySelector('.astra-qr svg'), 'QR renderizado');
   assert.match(d.querySelector('.astra-md').textContent, /Dispositivos vinculados/);

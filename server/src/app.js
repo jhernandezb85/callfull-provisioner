@@ -117,7 +117,7 @@ function createApp({ cfg, provisioner, log, capiSender }) {
     if (!limAccProvision(String(b.accountId))) throw new HttpError(429, 'Demasiados intentos para esta cuenta. Espera un minuto.', 'rate_limited');
     const out = await provisioner.provision({
       devise, accountId: b.accountId, inboxName: b.inboxName, phone: b.phone, record: b.record === true, method: b.method,
-      importHistory: b.importHistory === true, importHistoryDays: b.importHistoryDays, mirrorApi: b.mirrorApi === true,
+      importHistory: b.importHistory === true, importHistoryDays: b.importHistoryDays, mirrorApi: b.mirrorApi === true, groups: b.groups === true,
       deviceMode: typeof b.deviceMode === 'string' ? b.deviceMode : undefined,
       existingInboxId: b.existingInboxId,
       recoverSessionId: b.recoverSessionId,
@@ -172,7 +172,7 @@ function createApp({ cfg, provisioner, log, capiSender }) {
     res.setHeader('Cache-Control', 'no-store');
     res.json(await provisioner.updateInboxSettings(devise, {
       accountId: b.accountId, inboxId: b.inboxId,
-      recording: bool(b.recording), mirrorApi: bool(b.mirrorApi), importHistory: bool(b.importHistory),
+      recording: bool(b.recording), mirrorApi: bool(b.mirrorApi), groups: bool(b.groups), importHistory: bool(b.importHistory),
       deviceMode: typeof b.deviceMode === 'string' ? b.deviceMode : undefined, readReceipts: bool(b.readReceipts),
       contactDelete: typeof b.contactDelete === 'string' ? b.contactDelete : undefined,
       conversationStatus: typeof b.conversationStatus === 'string' ? b.conversationStatus : undefined,

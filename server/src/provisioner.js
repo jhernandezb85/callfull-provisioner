@@ -49,6 +49,9 @@ const SENT_ATTR_DEF = { key: SENT_ATTR, name: 'Meta · Venta enviada', type: 'te
 /** Agent Bot de la cuenta con el que AstraCalls publica lo escrito desde el celular. */
 const DEVICE_BOT = { name: 'WhatsApp (celular)', description: 'Mensajes escritos desde el celular conectado a WhatsApp + Llamadas.' };
 const DEVICE_TITLE = '📱 Enviado desde el celular';
+// campos de la config de Chatwoot que son del ENLACE (o secretos / derivados): al recuperar, reconectar o mover
+// de bandeja solo se cambian estos; todo lo demás (groups, channels, sign_msg...) se conserva tal como estaba
+const LINK_FIELDS = ['url', 'account_id', 'account_token', 'inbox_id', 'inbox_identifier', 'device_bot_token', 'device_bot', 'delivery_failing', 'import_history', 'import_history_days'];
 
 /** Número (solo dígitos) de una sesión de CallFull: el actual o el último conectado. */
 function phoneOfSession(x) {
@@ -312,7 +315,7 @@ class Provisioner {
     };
   }
 
-  async provision({ devise, accountId, inboxName, phone, record, method, importHistory, importHistoryDays, mirrorApi, deviceMode, existingInboxId, recoverSessionId, asNew, metaAds }) {
+  async provision({ devise, accountId, inboxName, phone, record, method, importHistory, importHistoryDays, mirrorApi, groups, deviceMode, existingInboxId, recoverSessionId, asNew, metaAds }) {
     const histDays = clampDays(importHistoryDays);
     const acct = Number(accountId);
     if (!Number.isInteger(acct) || acct <= 0) throw new HttpError(400, 'Cuenta no válida.', 'bad_request');
@@ -415,6 +418,10 @@ class Provisioner {
       releases.set(found.sessionId, { sid: found.sessionId, logoutIfIdle: found.connected });
     }
 
+    // opciones que ya tenía el número (recuperar: su propia sesión; mover bandeja: la sesión que la usaba)
+    const keepFrom = recover ? recover.sessionId : (reuse && releases.size ? [...releases.keys()][0] : null);
+    const kept = keepFrom ? await this._keptOptions(keepFrom) : null;
+
     hist.push(t);
     this.accountHistory.set(acct, hist);
 
@@ -445,14 +452,18 @@ class Provisioner {
         // bandeja existente: su historial ya está en Chatwoot (importarlo lo duplicaría)
         import_history: !!importHistory && !reuse,
         import_history_days: histDays,
-        mirror_api: !!mirrorApi,
-        // fork de AstraCalls (rama lhcia): lo escrito desde el celular como mensaje
-        // (publicado por el bot de la cuenta) y checks de entregado/leído. La imagen
-        // oficial ignora estos campos.
-        device_mode: DEVICE_MODES.includes(deviceMode) ? deviceMode : 'open',
-        device_title: DEVICE_TITLE,
         ...(botToken ? { device_bot_token: botToken } : {}),
-        read_receipts: true,
+        // si el número ya tenía configuración se conserva tal cual; si no, valen los valores del formulario
+        ...(kept || {
+          groups: groups === true,
+          mirror_api: !!mirrorApi,
+          // fork de AstraCalls (rama lhcia): lo escrito desde el celular como mensaje
+          // (publicado por el bot de la cuenta) y checks de entregado/leído. La imagen
+          // oficial ignora estos campos.
+          device_mode: DEVICE_MODES.includes(deviceMode) ? deviceMode : 'open',
+          device_title: DEVICE_TITLE,
+          read_receipts: true,
+        }),
       });
       // 5) Grabación
       if (record) await this.ac.setRecording(created.sid, true);
@@ -527,6 +538,20 @@ class Provisioner {
     });
     this.log.info('reconexión iniciada', { provisionId: id, accountId: acct, inboxId: inbox, method });
     return { provisionId: id };
+  }
+
+  /**
+   * Opciones de la config de Chatwoot de una sesión, sin los campos de enlace; null si la sesión no tenía
+   * configuración (entonces valen los valores del formulario). Si no se puede leer, se falla: es mejor no
+   * conectar que dejar al cliente sin sus opciones.
+   */
+  async _keptOptions(sid) {
+    let cfg;
+    try { cfg = await this.ac.getChatwootCfg(sid); } catch { throw new HttpError(502, 'No se pudo leer la configuración actual del número. Intenta de nuevo.', 'chatwoot_error'); }
+    if (!cfg || (!cfg.url && !cfg.inbox_id)) return null;
+    const out = { ...cfg };
+    for (const k of LINK_FIELDS) delete out[k];
+    return out;
   }
 
   async _rollback(accountId, token, created) {
@@ -617,6 +642,7 @@ class Provisioner {
       phone: String(s.jid || s.lastJid || '').split(/[:@]/)[0] || '',
       recording,
       mirrorApi: !!cfg.mirror_api,
+      groups: !!cfg.groups,
       // AstraCalls trae ambos encendidos por defecto (campo ausente = encendido)
       deviceMode: DEVICE_MODES.includes(cfg.device_mode) ? cfg.device_mode : 'open',
       deviceBot: !!cfg.device_bot,
@@ -634,7 +660,7 @@ class Provisioner {
     };
   }
 
-  async updateInboxSettings(devise, { accountId, inboxId, recording, mirrorApi, deviceMode, readReceipts, contactDelete, conversationStatus, archiveSync, readMessages, alwaysOnline, importHistory, importHistoryDays }) {
+  async updateInboxSettings(devise, { accountId, inboxId, recording, mirrorApi, groups, deviceMode, readReceipts, contactDelete, conversationStatus, archiveSync, readMessages, alwaysOnline, importHistory, importHistoryDays }) {
     const { sid } = await this._resolveInbox(devise, accountId, inboxId);
     if (deviceMode !== undefined && !DEVICE_MODES.includes(deviceMode)) {
       throw new HttpError(400, 'Opción no válida para lo escrito desde el celular.', 'bad_request');
@@ -651,6 +677,7 @@ class Provisioner {
     if (typeof recording === 'boolean') await this.ac.setRecording(sid, recording);
     const patch = {};
     if (typeof mirrorApi === 'boolean') patch.mirror_api = mirrorApi;
+    if (typeof groups === 'boolean') patch.groups = groups;
     if (deviceMode !== undefined) patch.device_mode = deviceMode;
     if (typeof readReceipts === 'boolean') patch.read_receipts = readReceipts;
     if (contactDelete !== undefined) patch.contact_delete = contactDelete;
