@@ -247,7 +247,8 @@ class Provisioner {
    * (o ya se limpió), o { kind, ... } con lo más relevante:
    *  - same_account: tiene una bandeja activa en esta cuenta (inboxId, inboxName);
    *  - other_account: lo usa otra cuenta u otro Chatwoot (nunca se dice cuál);
-   *  - recoverable: existe sin bandeja activa (huérfana dentro del plazo, o sin Chatwoot).
+   *  - recoverable: huérfana de esta cuenta, de esta cuenta sin bandeja, o sin Chatwoot y DESCONECTADA;
+   *  - unowned_live: sin Chatwoot y conectada (puede ser de otro cliente): no se ofrece ni se desvincula antes del QR.
    * reuseInboxId: la bandeja que el cliente está reconectando; su propia sesión vieja se puede recuperar.
    */
   async _classifyNumber(acct, token, digits, reuseInboxId) {
@@ -255,7 +256,7 @@ class Provisioner {
     if (!sessions.length) return null;
     const orphans = await this.ac.listOrphans().catch(() => []);
     const base = String(this.cfg.chatwootUrl || '').replace(/\/+$/, '');
-    const rank = { same_account: 3, other_account: 2, recoverable: 1 };
+    const rank = { same_account: 4, other_account: 3, recoverable: 2, unowned_live: 1 };
     let best = null;
     for (const x of sessions) {
       const connected = !!x.paired && (x.state === 'open' || x.state === undefined);
@@ -268,7 +269,11 @@ class Provisioner {
       } else {
         let cfg = null;
         try { cfg = await this.ac.getChatwootCfg(x.id); } catch { cfg = null; }
-        if (!cfg || !cfg.url || !cfg.account_id || !cfg.inbox_id) info = recoverable(null);
+        if (!cfg || !cfg.url || !cfg.account_id || !cfg.inbox_id) {
+          // sin Chatwoot: desconectada = se puede recuperar (emparejar no le quita nada a nadie); conectada = de
+          // quién sea, no se ofrece ni se toca hasta que el QR pruebe que el teléfono es del cliente
+          info = connected ? { kind: 'unowned_live', sessionId: String(x.id), connected: true, protected: !!x.protected } : recoverable(null);
+        }
         else if (hostOf(cfg.url) === hostOf(this.cfg.chatwootUrl) && Number(cfg.account_id) === acct) {
           let ib = null;
           try { ib = await this.cw.getInbox(acct, token, Number(cfg.inbox_id)); } catch { ib = null; }
@@ -406,7 +411,7 @@ class Provisioner {
         for (const sid of await this._sessionsPointingAt(acct, reuse.id)) if (!recover || sid !== recover.sessionId) releases.set(sid, { sid, logoutIfIdle: false });
       } catch { /* sin la lista: no se suelta nada */ }
     }
-    if (found && found.kind === 'recoverable' && !recover && !found.protected) {
+    if (found && (found.kind === 'recoverable' || found.kind === 'unowned_live') && !recover && !found.protected) {
       releases.set(found.sessionId, { sid: found.sessionId, logoutIfIdle: found.connected });
     }
 

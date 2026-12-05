@@ -47,20 +47,31 @@ test('existe sin bandeja (huérfana dentro del plazo): 409 number_exists y no se
   } finally { await s.close(); }
 });
 
-test('existe desconectado o conectado sin Chatwoot: también se ofrece recuperarlo', async () => {
+test('existe desconectado y sin Chatwoot: se ofrece recuperarlo', async () => {
   const s = await setup();
   try {
     addSession(s, 'idle1', { lastJid: PHONE + ':3@s.whatsapp.net' });
-    let r = await s.call('POST', '/provision', { body: BODY });
+    const r = await s.call('POST', '/provision', { body: BODY });
     assert.equal(r.status, 409);
     assert.equal(r.json.code, 'number_exists');
     assert.equal(r.json.connected, false);
-    s.ac.state.sessions.delete('idle1');
-    addSession(s, 'live1', { jid: PHONE + ':3@s.whatsapp.net', paired: true });
-    r = await s.call('POST', '/provision', { body: BODY });
-    assert.equal(r.json.code, 'number_exists');
-    assert.equal(r.json.connected, true);
     assert.equal(writes(s.ac).length, 0);
+  } finally { await s.close(); }
+});
+
+test('conectado y sin Chatwoot (puede ser de otro cliente): no se ofrece nada y no se toca antes del QR', async () => {
+  const s = await setup({ env: { MAX_SESSIONS_PER_ACCOUNT: '5' } });
+  try {
+    addSession(s, 'live1', { jid: PHONE + ':3@s.whatsapp.net', paired: true });
+    const r = await s.call('POST', '/provision', { body: BODY });
+    assert.equal(r.status, 201, 'sigue el flujo normal como número nuevo');
+    assert.deepEqual(writes(s.ac), ['createSession', 'setChatwoot']);
+    assert.ok(!writes(s.ac).includes('logout'));
+    // quien lo pida directo con ese id tampoco puede recuperarla
+    const rec = await s.call('POST', '/provision', { body: { ...BODY, inboxName: 'B', recoverSessionId: 'live1' } });
+    assert.equal(rec.status, 404);
+    assert.equal(rec.json.code, 'recover_not_found');
+    assert.ok(!writes(s.ac).includes('logout'));
   } finally { await s.close(); }
 });
 
@@ -126,15 +137,30 @@ test('el número no existe (o ya se limpió): flujo normal como número nuevo', 
 
 // ---------- Recuperar / Conectar como nuevo ----------
 
-test('Recuperar una sesión conectada sin Chatwoot: la reusa, la desvincula y pide QR nuevo', async () => {
+test('Recuperar una huérfana de esta cuenta que sigue conectada: la reusa, la desvincula y pide QR nuevo', async () => {
   const s = await setup();
   try {
-    addSession(s, 'live1', { jid: PHONE + ':3@s.whatsapp.net', paired: true });
+    addSession(s, 'live1', { jid: PHONE + ':3@s.whatsapp.net', paired: true, chatwoot: { account_id: 7, inbox_id: 99 } });
+    addOrphan(s, 'live1');
     const r = await s.call('POST', '/provision', { body: { ...BODY, recoverSessionId: 'live1' } });
     assert.equal(r.status, 201);
-    assert.deepEqual(writes(s.ac), ['setChatwoot', 'logout', 'pair'], 'sin sesión nueva; logout antes del QR');
+    assert.deepEqual(writes(s.ac), ['setChatwoot', 'logout', 'pair'], 'sin sesión nueva; logout antes del QR (es de esta cuenta)');
     assert.match(s.ac.state.calls.find((c) => c.op === 'setChatwoot').path, /\/sessions\/live1\/chatwoot$/);
     assert.equal([...s.cw.state.inboxes.values()][0].channel.webhook_url, WEBHOOK('live1'));
+  } finally { await s.close(); }
+});
+
+test('Recuperar una desconectada sin Chatwoot: se reusa y, si el QR no coincide, se revierte sin tocar nada más', async () => {
+  const s = await setup();
+  try {
+    addSession(s, 'idle1', { lastJid: PHONE + ':3@s.whatsapp.net' });
+    const r = await s.call('POST', '/provision', { body: { ...BODY, recoverSessionId: 'idle1' } });
+    assert.equal(r.status, 201);
+    assert.deepEqual(writes(s.ac), ['setChatwoot', 'pair']);
+    connect(s, 'idle1', '5219999999999:1@s.whatsapp.net');
+    assert.equal((await status(s, r.json.provisionId)).json.state, 'mismatch');
+    assert.ok(s.ac.state.sessions.has('idle1'), 'no se borra');
+    assert.equal(s.cw.state.inboxes.size, 0, 'bandeja nueva revertida');
   } finally { await s.close(); }
 });
 
@@ -190,6 +216,29 @@ test('Conectar como nuevo sobre una sesión sin Chatwoot que sigue conectada: se
     assert.deepEqual(calls.map((c) => c.op), ['release', 'logout']);
     assert.ok(calls.every((c) => /\/sessions\/live1\//.test(c.path)));
   } finally { await s.close(); }
+});
+
+test('sesión ajena conectada sin Chatwoot: solo se suelta tras un QR que coincide, nunca si no coincide ni si está protegida', async () => {
+  for (const mode of ['match', 'mismatch', 'protected']) {
+    const s = await setup();
+    try {
+      addSession(s, 'live1', { jid: PHONE + ':3@s.whatsapp.net', paired: true, protectedS: mode === 'protected' });
+      const r = await s.call('POST', '/provision', { body: BODY });
+      assert.equal(r.status, 201, mode);
+      assert.ok(!writes(s.ac).includes('logout') && !writes(s.ac).includes('release'), 'nada antes del QR');
+      connect(s, 'sess1', (mode === 'mismatch' ? '5218888888888' : PHONE) + ':9@s.whatsapp.net');
+      const st = await status(s, r.json.provisionId);
+      const touched = s.ac.state.calls.filter((c) => ['logout', 'release'].includes(c.op) && /\/sessions\/live1\//.test(c.path));
+      if (mode === 'match') {
+        assert.equal(st.json.state, 'connected');
+        assert.deepEqual(touched.map((c) => c.op), ['release', 'logout']);
+      } else {
+        assert.equal(st.json.state, mode === 'mismatch' ? 'mismatch' : 'connected');
+        assert.equal(touched.length, 0, mode);
+        assert.equal(s.ac.state.sessions.get('live1').paired, true);
+      }
+    } finally { await s.close(); }
+  }
 });
 
 // ---------- el teléfono escaneado debe ser el escrito ----------
@@ -300,31 +349,38 @@ test('conexión rota: la configuración de la bandeja avisa (problem) solo cuand
   } finally { await s.close(); }
 });
 
-test('webhook a una sesión que ya no existe + el número en otra sesión sin Chatwoot: conectable, Recuperar enlaza esa sesión y corrige el webhook', async () => {
+test('webhook a una sesión que ya no existe + el número en otra sesión conectada sin Chatwoot: conectable, flujo normal y la vieja se suelta tras el QR', async () => {
   const s = await setup({ env: { MAX_SESSIONS_PER_ACCOUNT: '5' } });
   try {
-    // la bandeja apunta a una sesión borrada; el mismo número vive hoy en otra, conectada y sin Chatwoot
     s.cw.state.inboxes.set(60, { name: 'Bandeja sin número', channel: { type: 'api', webhook_url: WEBHOOK('gone0000') } });
     addSession(s, 'live0001', { jid: PHONE + ':1@s.whatsapp.net', paired: true });
-
     const av = await s.call('GET', '/inbox/available?accountId=7');
     assert.deepEqual(av.json.inboxes.map((i) => i.id), [60], 'sale como conectable');
+    const r = await s.call('POST', '/provision', { body: { ...BODY, inboxName: '', existingInboxId: 60 } });
+    assert.equal(r.status, 201);
+    assert.equal(s.cw.state.inboxes.get(60).channel.webhook_url, WEBHOOK('sess1'), 'webhook con la sesión nueva');
+    assert.ok(!writes(s.ac).includes('logout'), 'la conectada no se toca antes del QR');
+    connect(s, 'sess1', PHONE + ':9@s.whatsapp.net');
+    assert.equal((await status(s, r.json.provisionId)).json.state, 'connected');
+    assert.ok(s.ac.state.calls.some((c) => c.op === 'logout' && /live0001/.test(c.path)));
+  } finally { await s.close(); }
+});
 
+test('webhook a una sesión inexistente + el número en una sesión desconectada sin Chatwoot: Recuperar enlaza esa sesión y corrige el webhook', async () => {
+  const s = await setup({ env: { MAX_SESSIONS_PER_ACCOUNT: '5' } });
+  try {
+    s.cw.state.inboxes.set(60, { name: 'Bandeja sin número', channel: { type: 'api', webhook_url: WEBHOOK('gone0000') } });
+    addSession(s, 'idle0001', { lastJid: PHONE + ':1@s.whatsapp.net' });
     const body = { ...BODY, inboxName: '', existingInboxId: 60 };
     const first = await s.call('POST', '/provision', { body });
     assert.equal(first.status, 409);
     assert.equal(first.json.code, 'number_exists');
-    assert.equal(first.json.sessionId, 'live0001');
+    assert.equal(first.json.sessionId, 'idle0001');
     assert.equal(writes(s.ac).length, 0);
-    assert.equal(s.cw.state.inboxes.get(60).channel.webhook_url, WEBHOOK('gone0000'), 'nada cambia antes de elegir');
-
     const r = await s.call('POST', '/provision', { body: { ...body, recoverSessionId: first.json.sessionId } });
     assert.equal(r.status, 201);
-    assert.ok(!writes(s.ac).includes('createSession'), 'reusa la sesión existente');
-    assert.equal(s.cw.state.inboxes.get(60).channel.webhook_url, WEBHOOK('live0001'), 'webhook con la sesión correcta');
-    const cfg = s.ac.state.calls.find((c) => c.op === 'setChatwoot');
-    assert.match(cfg.path, /\/sessions\/live0001\/chatwoot$/);
-    assert.equal(cfg.body.inbox_id, 60);
-    assert.deepEqual(writes(s.ac), ['setChatwoot', 'logout', 'pair']);
+    assert.ok(!writes(s.ac).includes('createSession'));
+    assert.equal(s.cw.state.inboxes.get(60).channel.webhook_url, WEBHOOK('idle0001'));
+    assert.deepEqual(writes(s.ac), ['setChatwoot', 'pair']);
   } finally { await s.close(); }
 });
