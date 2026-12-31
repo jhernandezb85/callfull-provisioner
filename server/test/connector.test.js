@@ -942,6 +942,69 @@ test('bandeja desconectada: botón "Reconectar" abre el modal en el paso de mét
   assert.ok(![...card.querySelectorAll('button')].some((b) => b.textContent === 'Reconectar'));
 });
 
+test('botón "Desconectar": solo conectado, ventana fija, Cancelar no llama, el error se queda dentro y al desconectar redibuja', async () => {
+  const dom = boot('https://crm.example.com/app/accounts/1/settings/inboxes/38/configuration', SETTINGS_PAGE(), COOKIE);
+  let connected = true;
+  let fail = true;
+  const calls = mockApi(dom, {
+    'GET /inbox/settings': () => [200, { ...MANAGED, connected }],
+    'GET /inbox/mcp-keys': () => [200, { endpoint: 'x', max: 1, keys: [] }],
+    'POST /inbox/disconnect': () => {
+      if (fail) return [502, { error: 'No se pudo completar.' }];
+      connected = false;
+      return [200, { connected: false }];
+    },
+  });
+  const d = dom.window.document;
+  d.body.appendChild(d.createElement('i'));
+  await tick(150);
+  const button = (root, text) => [...root.querySelectorAll('button')].find((b) => b.textContent === text);
+  const card = () => d.querySelector('[data-astra-inbox="1/38"]');
+  const posts = () => calls.filter((c) => c.key === 'POST /inbox/disconnect');
+  assert.equal(button(card(), 'Reconectar'), undefined);
+  button(card(), 'Desconectar').click();
+  assert.match(d.querySelector('.astra-ov').textContent, /¿Desconectar este número\?/);
+  d.querySelector('.astra-ov').click(); // clic fuera: no cierra
+  assert.ok(d.querySelector('.astra-ov'));
+  button(d.querySelector('.astra-ov'), 'Cancelar').click();
+  assert.equal(d.querySelector('.astra-ov'), null);
+  assert.equal(posts().length, 0);
+  button(card(), 'Desconectar').click();
+  button(d.querySelector('.astra-ov'), 'Desconectar').click();
+  await tick(80);
+  assert.match(d.querySelector('.astra-ov').textContent, /No se pudo completar\./);
+  fail = false;
+  button(d.querySelector('.astra-ov'), 'Desconectar').click();
+  await tick(200);
+  assert.deepEqual(posts().at(-1).body, { accountId: 1, inboxId: 38 });
+  assert.equal(d.querySelector('.astra-ov'), null);
+  assert.match(card().textContent, /Desconectado/);
+  assert.ok(button(card(), 'Reconectar'));
+  assert.equal(button(card(), 'Desconectar'), undefined);
+  dom.window.close();
+});
+
+test('"Reconectar" y el número ya estaba conectado: cierra y redibuja la tarjeta, sin QR', async () => {
+  const dom = boot('https://crm.example.com/app/accounts/1/settings/inboxes/38/configuration', SETTINGS_PAGE(), COOKIE);
+  let connected = false;
+  const calls = mockApi(dom, {
+    'GET /inbox/settings': () => [200, { ...MANAGED, connected }],
+    'GET /inbox/mcp-keys': () => [200, { endpoint: 'x', max: 1, keys: [] }],
+    'POST /inbox/reconnect': () => { connected = true; return [200, { connected: true }]; },
+  });
+  const d = dom.window.document;
+  d.body.appendChild(d.createElement('i'));
+  await tick(150);
+  const button = (root, text) => [...root.querySelectorAll('button')].find((b) => b.textContent === text);
+  button(d.querySelector('[data-astra-inbox="1/38"]'), 'Reconectar').click();
+  button(d.querySelector('.astra-ov'), 'Reconectar').click();
+  await tick(200);
+  assert.equal(d.querySelector('.astra-ov'), null);
+  assert.match(d.querySelector('[data-astra-inbox="1/38"]').textContent, /Conectado/);
+  assert.ok(!calls.some((c) => c.key.startsWith('GET /provision')));
+  dom.window.close();
+});
+
 // ---------- T27: número que ya existe, teléfono distinto, conexión rota ----------
 
 async function openFilled(routes) {

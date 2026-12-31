@@ -308,6 +308,7 @@
     '.astra-md .astra-row{display:flex;gap:8px;justify-content:flex-end;margin-top:20px}',
     '.astra-md button.astra-b{border:1px solid var(--a-bd);background:var(--a-in);color:var(--a-fg);border-radius:8px;padding:8px 16px;font-size:14px;cursor:pointer}',
     '.astra-md button.astra-b.astra-pri{background:var(--a-ac);border-color:var(--a-ac);color:#fff}',
+    '.astra-md button.astra-b.astra-danger{background:#e5484d;border-color:#e5484d;color:#fff}',
     '.astra-md button.astra-b:disabled{opacity:.6;cursor:not-allowed}',
     '.astra-md .astra-err{color:var(--a-err);background:var(--a-soft);border-radius:8px;padding:10px 12px;margin-top:12px}',
     '.astra-md .astra-qr{display:flex;justify-content:center;margin:12px 0}',
@@ -650,17 +651,50 @@
     name.focus();
   }
 
-  /** Reconectar el número de una bandeja que ya existe: solo pide el método (QR o código). */
-  function openReconnect(accountId, inboxId) {
-    if (modal) return;
-    var ov = el('div', { class: 'astra-ov', role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Reconectar WhatsApp' });
+  /** Ventana fija (un clic fuera no la cierra) para la tarjeta de una bandeja. */
+  function openFixed(accountId, label) {
+    var ov = el('div', { class: 'astra-ov', role: 'dialog', 'aria-modal': 'true', 'aria-label': label });
     var box = el('div', { class: 'astra-md' + (isDark() ? ' astra-dark' : '') });
     ov.appendChild(box);
     document.body.appendChild(ov);
     modal = { root: ov, box: box, accountId: accountId, stopped: false, provisionId: null, timer: null };
     modal.onKey = function (e) { if (e.key === 'Escape' && modal && modal.canEsc) { e.stopPropagation(); closeModal(); } };
     document.addEventListener('keydown', modal.onKey, true);
+  }
+
+  /** Reconectar el número de una bandeja que ya existe: solo pide el método (QR o código). */
+  function openReconnect(accountId, inboxId) {
+    if (modal) return;
+    openFixed(accountId, 'Reconectar WhatsApp');
     renderReconnect({ reconnect: true, inboxId: inboxId });
+  }
+
+  /** Confirmar antes de desvincular el número de una bandeja. */
+  function openDisconnect(accountId, inboxId) {
+    if (modal) return;
+    openFixed(accountId, 'Desconectar WhatsApp');
+    var owner = modal;
+    var err = el('div', { class: 'astra-err', style: 'display:none' });
+    var yes = el('button', { class: 'astra-b astra-danger', type: 'button', text: 'Desconectar' });
+    var no = el('button', { class: 'astra-b', type: 'button', text: 'Cancelar', onclick: closeModal });
+    yes.addEventListener('click', function () {
+      yes.disabled = true; no.disabled = true; owner.canEsc = false; err.style.display = 'none';
+      api('POST', '/inbox/disconnect', { accountId: accountId, inboxId: inboxId }).then(function () {
+        if (modal === owner) closeModal();
+        reloadInboxCard();
+      }, function (e) {
+        if (modal !== owner) return;
+        yes.disabled = false; no.disabled = false; owner.canEsc = true;
+        err.textContent = e.message; err.style.display = '';
+      });
+    });
+    setBox([
+      el('h2', { text: '¿Desconectar este número?' }),
+      el('p', { text: 'El CRM dejará de enviar y recibir mensajes y llamadas de este número. Tu WhatsApp en el celular sigue igual.' }),
+      el('p', { text: 'Se conservan la bandeja, las conversaciones y estas opciones. Para volver a conectarlo tendrás que escanear el código QR.' }),
+      err,
+      el('div', { class: 'astra-row' }, [no, yes])
+    ], true);
   }
 
   function renderReconnect(prev) {
@@ -696,6 +730,8 @@
       renderLoading('Preparando la conexión…');
       api('POST', '/inbox/reconnect', { accountId: modal.accountId, inboxId: form.inboxId, method: form.method, phone: form.phone || undefined })
         .then(function (r) {
+          // ya estaba conectado: no se toca, solo se actualiza la tarjeta
+          if (r.connected) { closeModal(); reloadInboxCard(); return; }
           if (!modal || modal.stopped) { api('DELETE', '/provision/' + encodeURIComponent(r.provisionId)).catch(function () {}); return; }
           modal.provisionId = r.provisionId;
           modal.form = form;
@@ -849,9 +885,7 @@
     if (modal.form && modal.form.reconnect) {
       // reconexión: se cierra y la tarjeta se vuelve a pedir y dibujar ("Conectado · +número")
       closeModal();
-      removeInboxCards();
-      inboxState = { key: '', status: '', data: null };
-      schedule();
+      reloadInboxCard();
       return;
     }
     var target = '/app/accounts/' + modal.accountId + '/settings/inboxes/' + encodeURIComponent(st.inboxId) +
@@ -977,9 +1011,10 @@
       class: 'astra-pill ' + (data.connected ? 'astra-on-t' : 'astra-off-t'),
       text: data.connected ? 'Conectado' + (data.phone ? ' · +' + data.phone : '') : 'Desconectado'
     });
-    var reconnectBtn = data.connected ? null : el('button', {
-      class: 'astra-b astra-pri', type: 'button', text: 'Reconectar', style: 'margin-left:10px;padding:2px 12px;font-size:12px',
-      onclick: function () { openReconnect(accountId, inboxId); }
+    var connBtn = el('button', {
+      class: 'astra-b' + (data.connected ? '' : ' astra-pri'), type: 'button', text: data.connected ? 'Desconectar' : 'Reconectar',
+      style: 'margin-left:10px;padding:2px 12px;font-size:12px',
+      onclick: function () { (data.connected ? openDisconnect : openReconnect)(accountId, inboxId); }
     });
     var problem = data.problem ? el('div', { class: 'astra-alert', role: 'alert' }, [
       el('span', { class: 'astra-alert-i', 'aria-hidden': 'true', text: '⚠' }),
@@ -1185,7 +1220,7 @@
     });
 
     [
-      el('h2', null, ['WhatsApp + Llamadas', pill, reconnectBtn]),
+      el('h2', null, ['WhatsApp + Llamadas', pill, connBtn]),
       el('p', { text: 'Opciones de esta bandeja en AstraCalls. Los cambios se guardan al instante.' }),
       problem,
       el('label', { class: 'astra-ck' }, [rec, 'Grabar llamadas']),
@@ -1271,6 +1306,13 @@
 
   function removeInboxCards() {
     Array.prototype.slice.call(document.querySelectorAll('[' + INBOX_ATTR + ']')).forEach(function (n) { if (n.parentNode) n.parentNode.removeChild(n); });
+  }
+
+  /** Vuelve a pedir y dibujar la tarjeta de la bandeja (cambió el estado de la conexión). */
+  function reloadInboxCard() {
+    removeInboxCards();
+    inboxState = { key: '', status: '', data: null };
+    schedule();
   }
 
   function tryInjectInbox() {

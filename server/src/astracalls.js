@@ -46,8 +46,15 @@ class AstraCallsClient {
     if (text) { try { data = JSON.parse(text); } catch { data = null; } }
     if (raw || (allow404 && res.status === 404)) return { status: res.status, data };
     if (!res.ok) {
-      const detail = data && data.error ? String(data.error).slice(0, 200) : '';
-      throw new HttpError(502, `AstraCalls rechazó la operación (${method} ${path.replace(/\/api\/sessions\/[^/]+/, '/api/sessions/{sid}')}, HTTP ${res.status})${detail ? ': ' + detail : ''}.`, 'astracalls_error');
+      // el detalle técnico va al log; al cliente solo un mensaje claro
+      if (this.log) {
+        this.log.warn('AstraCalls rechazó la operación', {
+          op: `${method} ${path.replace(/\/api\/sessions\/[^/]+/, '/api/sessions/{sid}')}`,
+          status: res.status,
+          detail: data && data.error ? String(data.error).slice(0, 200) : undefined,
+        });
+      }
+      throw new HttpError(502, 'AstraCalls no pudo completar la operación. Inténtalo de nuevo en unos segundos.', 'astracalls_error');
     }
     return { status: res.status, data };
   }

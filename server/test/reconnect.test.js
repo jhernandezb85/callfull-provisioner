@@ -83,6 +83,80 @@ test('reconectar: bandeja sin sesión enlazada → 404 claro; bandeja de otra cu
   } finally { await s.close(); }
 });
 
+const opsOf = (s) => s.ac.state.calls.map((c) => c.op).filter((op) => ['logout', 'pair', 'pairCode'].includes(op));
+const RECONNECT = { accountId: 7, inboxId: 100, method: 'qr' };
+
+test('desconectar: hace logout de la sesión de esa bandeja y no borra nada', async () => {
+  const s = await setup();
+  try {
+    await provisioned(s);
+    Object.assign(s.ac.state.sessions.get('sess1'), { paired: true, state: 'open' });
+    const r = await s.call('POST', '/inbox/disconnect', { body: { accountId: 7, inboxId: 100 } });
+    assert.equal(r.status, 200);
+    assert.equal(r.json.connected, false);
+    const out = s.ac.state.calls.filter((c) => c.op === 'logout');
+    assert.equal(out.length, 1);
+    assert.match(out[0].path, /\/api\/sessions\/sess1\/logout$/);
+    assert.ok(!s.ac.state.calls.some((c) => ['deleteSession', 'setChatwoot', 'release'].includes(c.op)));
+    assert.ok(!s.cw.state.calls.some((c) => c.method === 'DELETE' || c.method === 'PATCH' && c.body && c.body.channel));
+  } finally { await s.close(); }
+});
+
+test('desconectar: bandeja de otra cuenta, ajena o sin sesión → rechazada sin logout', async () => {
+  const s = await setup();
+  try {
+    await provisioned(s);
+    s.cw.state.inboxes.set(777, { name: 'Ataque', channel: { type: 'api', webhook_url: 'https://calls.example.com/api/sessions/sess1/chatwoot/webhook' } });
+    assert.equal((await s.call('POST', '/inbox/disconnect', { body: { accountId: 7, inboxId: 777 } })).status, 404);
+    assert.equal((await s.call('POST', '/inbox/disconnect', { body: { accountId: 8, inboxId: 100 } })).status, 403);
+    assert.equal((await s.call('POST', '/inbox/disconnect', { body: { accountId: 7, inboxId: 100 }, devise: null })).status, 401);
+    s.cw.state.users['admin@example.com'].role = 'agent';
+    s.provisioner.profileCache.clear();
+    assert.equal((await s.call('POST', '/inbox/disconnect', { body: { accountId: 7, inboxId: 100 } })).status, 403);
+    assert.deepEqual(opsOf(s), []);
+  } finally { await s.close(); }
+});
+
+test('reconectar un número vinculado y sin conexión: logout y después pair', async () => {
+  const s = await setup();
+  try {
+    await provisioned(s);
+    Object.assign(s.ac.state.sessions.get('sess1'), { paired: true, state: 'connecting' });
+    assert.equal((await s.call('POST', '/inbox/reconnect', { body: RECONNECT })).status, 201);
+    assert.deepEqual(opsOf(s), ['logout', 'pair']);
+    s.ac.state.calls.length = 0;
+    Object.assign(s.ac.state.sessions.get('sess1'), { paired: true, state: 'connecting' });
+    await s.call('POST', '/inbox/reconnect', { body: { ...RECONNECT, method: 'code', phone: '5215512345678' } });
+    assert.deepEqual(opsOf(s), ['logout', 'pairCode']);
+  } finally { await s.close(); }
+});
+
+test('reconectar un número ya conectado: no desvincula ni empareja', async () => {
+  const s = await setup();
+  try {
+    await provisioned(s);
+    Object.assign(s.ac.state.sessions.get('sess1'), { paired: true, state: 'open' });
+    const r = await s.call('POST', '/inbox/reconnect', { body: RECONNECT });
+    assert.equal(r.status, 200);
+    assert.deepEqual(r.json, { connected: true });
+    assert.deepEqual(opsOf(s), []);
+  } finally { await s.close(); }
+});
+
+test('desconectar y reconectar: si CallFull falla, el cliente no ve el error técnico', async () => {
+  const s = await setup();
+  try {
+    await provisioned(s);
+    for (const [op, path, body] of [['logout', '/inbox/disconnect', { accountId: 7, inboxId: 100 }], ['pair', '/inbox/reconnect', RECONNECT]]) {
+      s.ac.state.fail = op;
+      const r = await s.call('POST', path, { body });
+      assert.equal(r.status, 502);
+      assert.doesNotMatch(r.json.error, /api|POST|HTTP|boom/i);
+    }
+    assert.ok(s.logs.some(([level, , meta]) => level === 'warn' && meta && meta.detail === 'boom pair'));
+  } finally { await s.close(); }
+});
+
 test('cancelar una reconexión NO borra la sesión ni la bandeja', async () => {
   const s = await setup();
   try {

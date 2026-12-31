@@ -65,6 +65,11 @@ function samePhone(a, b) {
   return a.length >= 10 && b.length >= 10 && a.slice(-10) === b.slice(-10);
 }
 
+/** Sesión de CallFull vinculada y con conexión. */
+function isConnected(s) {
+  return !!s.paired && (s.state === 'open' || s.state === undefined);
+}
+
 const PROFILE_CACHE_MS = 15000;
 const REPAIR_MIN_INTERVAL_MS = 20000;
 const QR_GRACE_MS = 8000;
@@ -502,9 +507,23 @@ class Provisioner {
   }
 
   /**
+   * Desvincula el número de una bandeja (botón "Desconectar"). La bandeja, las
+   * conversaciones, las opciones y la sesión se conservan; para volver hay que
+   * pasar por reconnect().
+   */
+  async disconnect(devise, { accountId, inboxId }) {
+    const { sid, acct, inbox } = await this._resolveInbox(devise, accountId, inboxId);
+    await this.ac.logout(sid);
+    this.log.info('número desconectado', { accountId: acct, inboxId: inbox });
+    return { connected: false };
+  }
+
+  /**
    * Reconecta el número de una bandeja ya existente (el celular lo quitó de sus
    * dispositivos vinculados). Reusa la sesión y la bandeja: solo pide un QR o un
    * código nuevo. Devuelve un id que se consulta con status() como cualquier conexión.
+   * Si la sesión sigue vinculada pero sin conexión (atascada), primero se desvincula;
+   * si ya está conectada no se toca y devuelve { connected: true }.
    */
   async reconnect(devise, { accountId, inboxId, method, phone }) {
     if (method !== 'qr' && method !== 'code') throw new HttpError(400, 'Método de emparejamiento no válido (usa "qr" o "code").', 'bad_request');
@@ -521,6 +540,14 @@ class Provisioner {
 
     let code = '';
     try {
+      // sin la lista no se sabe si está conectado: falla sin desvincular
+      const session = (await this.ac.listSessions()).find((x) => x.id === sid) || {};
+      if (isConnected(session)) return { connected: true };
+      // CallFull no empareja una sesión que sigue vinculada ("session already paired")
+      if (session.paired) {
+        await this.ac.logout(sid);
+        this.log.info('reconexión: sesión vinculada sin conexión, se desvincula', { accountId: acct, inboxId: inbox });
+      }
       if (method === 'code') code = await this.ac.pairCode(sid, digits);
       else await this.ac.pair(sid);
     } catch (e) {
@@ -638,7 +665,7 @@ class Provisioner {
     const s = sessions.find((x) => x.id === sid) || {};
     return {
       managed: true,
-      connected: !!s.paired && (s.state === 'open' || s.state === undefined),
+      connected: isConnected(s),
       phone: String(s.jid || s.lastJid || '').split(/[:@]/)[0] || '',
       recording,
       mirrorApi: !!cfg.mirror_api,

@@ -182,13 +182,23 @@ function createApp({ cfg, provisioner, log, capiSender }) {
     }));
   }));
 
+  // desvincular el número de una bandeja (conserva bandeja, opciones y sesión)
+  api.post('/inbox/disconnect', wrap(async (req, res) => {
+    writeLimit(req);
+    const devise = needDevise(req);
+    const b = req.body || {};
+    res.setHeader('Cache-Control', 'no-store');
+    res.json(await provisioner.disconnect(devise, { accountId: b.accountId, inboxId: b.inboxId }));
+  }));
+
   // reconectar el número de una bandeja existente (QR o código); se sigue con GET /provision/:id/status
   api.post('/inbox/reconnect', wrap(async (req, res) => {
     writeLimit(req);
     const devise = needDevise(req);
     const b = req.body || {};
     res.setHeader('Cache-Control', 'no-store');
-    res.status(201).json(await provisioner.reconnect(devise, { accountId: b.accountId, inboxId: b.inboxId, method: b.method, phone: b.phone }));
+    const out = await provisioner.reconnect(devise, { accountId: b.accountId, inboxId: b.inboxId, method: b.method, phone: b.phone });
+    res.status(out.connected ? 200 : 201).json(out);
   }));
 
   // ---- integración "Meta · API de conversiones" (cuenta) ----
