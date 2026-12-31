@@ -1093,3 +1093,14 @@ test('tarjeta de la bandeja: con problem muestra el aviso de conexión rota y si
     dom.window.close();
   }
 });
+
+test('reconectar con QR y otro teléfono: el aviso nombra el número de la bandeja', async () => {
+  const { dom, d, click } = await openFilled({
+    'POST /provision': () => [201, { provisionId: 'p1' }],
+    'GET /provision/p1/status': () => [200, { state: 'mismatch', scannedPhone: '5219999999999', expectedPhone: '5215512345678' }],
+  });
+  click('Conectar');
+  await tick(150);
+  assert.match(d.querySelector('.astra-md').textContent, /El número escaneado \(\+5219999999999\) no es el de esta bandeja \(\+5215512345678\)\./);
+  dom.window.close();
+});

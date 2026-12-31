@@ -72,6 +72,7 @@ function isConnected(s) {
 
 const PROFILE_CACHE_MS = 15000;
 const REPAIR_MIN_INTERVAL_MS = 20000;
+const STUCK_CHECKS = 5;
 const QR_GRACE_MS = 8000;
 
 class Provisioner {
@@ -91,6 +92,10 @@ class Provisioner {
     this.items = new Map();
     this.profileCache = new Map();
     this.accountHistory = new Map(); // accountId -> [timestamps] de aprovisionamientos
+    this.recheckMs = 2000; // entre lecturas del estado antes de dar una sesión por atascada
+    // sid -> número de la bandeja, tras escanear otro (CallFull ya guarda ese otro como lastJid)
+    // shortcut: en memoria, se pierde al reiniciar el provisioner; persistirlo si llega a pasar
+    this.expectedPhones = new Map();
     this._sweeper = null;
   }
 
@@ -522,8 +527,9 @@ class Provisioner {
    * Reconecta el número de una bandeja ya existente (el celular lo quitó de sus
    * dispositivos vinculados). Reusa la sesión y la bandeja: solo pide un QR o un
    * código nuevo. Devuelve un id que se consulta con status() como cualquier conexión.
-   * Si la sesión sigue vinculada pero sin conexión (atascada), primero se desvincula;
+   * Si la sesión sigue vinculada y sin conexión tras unos segundos (atascada), primero se desvincula;
    * si ya está conectada no se toca y devuelve { connected: true }.
+   * Con QR solo se acepta el número de la bandeja; con código se puede cambiar escribiendo el nuevo.
    */
   async reconnect(devise, { accountId, inboxId, method, phone }) {
     if (method !== 'qr' && method !== 'code') throw new HttpError(400, 'Método de emparejamiento no válido (usa "qr" o "code").', 'bad_request');
@@ -539,9 +545,17 @@ class Provisioner {
     const profile = await this._profile(devise);
 
     let code = '';
+    let inboxPhone = '';
     try {
       // sin la lista no se sabe si está conectado: falla sin desvincular
-      const session = (await this.ac.listSessions()).find((x) => x.id === sid) || {};
+      const read = async () => (await this.ac.listSessions()).find((x) => x.id === sid) || {};
+      let session = await read();
+      inboxPhone = this.expectedPhones.get(sid) || phoneOfSession(session);
+      // al reiniciar CallFull o tras un corte, la sesión pasa unos segundos sin conexión y vuelve sola
+      for (let i = 0; i < STUCK_CHECKS && session.paired && !isConnected(session); i++) {
+        await new Promise((resolve) => setTimeout(resolve, this.recheckMs));
+        session = await read();
+      }
       if (isConnected(session)) return { connected: true };
       // CallFull no empareja una sesión que sigue vinculada ("session already paired")
       if (session.paired) {
@@ -560,7 +574,7 @@ class Provisioner {
     const t = this.now();
     this.items.set(id, {
       id, ownerUid: profile.id, accountId: acct, sid, inboxId: inbox, reuse: null, recovered: false, reconnect: true,
-      method, code, record: false, phone: digits, token: null, createdAt: t,
+      method, code, record: false, phone: method === 'code' ? digits : inboxPhone, inboxPhone, token: null, createdAt: t,
       expiresAt: t + this.cfg.ttlMs, lastPair: t, connected: false, connectedPhone: '', cancelled: false,
     });
     this.log.info('reconexión iniciada', { provisionId: id, accountId: acct, inboxId: inbox, method });
@@ -913,23 +927,27 @@ class Provisioner {
   async status(id, devise) {
     const item = await this._authorized(id, devise);
     const base = { inboxId: item.inboxId, accountId: item.accountId, ...(item.warning ? { warning: item.warning } : {}) };
-    if (item.cancelled) return item.mismatch ? { state: 'mismatch', scannedPhone: item.mismatch, ...base } : { state: 'cancelled', ...base };
+    // al reconectar con QR no se escribió ningún número: la pantalla muestra el de la bandeja
+    const expected = item.reconnect && item.method === 'qr' ? { expectedPhone: item.phone } : {};
+    if (item.cancelled) return item.mismatch ? { state: 'mismatch', scannedPhone: item.mismatch, ...expected, ...base } : { state: 'cancelled', ...base };
     if (this.now() > item.expiresAt && !item.connected) return { state: 'expired', ...base };
     if (item.connected) return { state: 'connected', connectedPhone: item.connectedPhone, ...base };
 
     const auth = await this.ac.getAuth(item.sid);
     if (auth.paired && (auth.state === 'open' || auth.state === undefined)) {
       const scanned = String(auth.jid || '').split(/[:@]/)[0] || '';
-      // el teléfono que se vinculó no es el número que escribió el cliente: se desvincula y se revierte todo
+      // el teléfono que se vinculó no es el esperado (el escrito, o el de la bandeja): se desvincula y se revierte todo
       if (item.phone && scanned && !samePhone(item.phone, scanned)) {
         item.mismatch = scanned;
+        if (item.inboxPhone) this.expectedPhones.set(item.sid, item.inboxPhone);
         try { await this.ac.logout(item.sid); } catch { /* se revierte igual */ }
         await this._discard(item);
         this.log.warn('provision revertida: el número escaneado no coincide', { provisionId: id, accountId: item.accountId });
-        return { state: 'mismatch', scannedPhone: scanned, ...base };
+        return { state: 'mismatch', scannedPhone: scanned, ...expected, ...base };
       }
       item.connected = true;
       item.connectedPhone = scanned;
+      this.expectedPhones.delete(item.sid);
       item.token = null; // ya no se necesita para revertir
       this.log.info('provision conectada', { provisionId: id, accountId: item.accountId });
       if (item.reuse && item.reuse.evoInstance) this._shutdownEvolution(item);

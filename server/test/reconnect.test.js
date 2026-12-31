@@ -143,6 +143,82 @@ test('reconectar un número ya conectado: no desvincula ni empareja', async () =
   } finally { await s.close(); }
 });
 
+test('reconectar durante un corte breve: si vuelve sola, ni desvincula ni empareja', async () => {
+  const s = await setup();
+  try {
+    await provisioned(s);
+    const sess = s.ac.state.sessions.get('sess1');
+    Object.assign(sess, { paired: true, state: 'connecting' });
+    const list = s.provisioner.ac.listSessions.bind(s.provisioner.ac);
+    let reads = 0;
+    s.provisioner.ac.listSessions = async () => { const out = await list(); if (++reads === 2) sess.state = 'open'; return out; };
+    const r = await s.call('POST', '/inbox/reconnect', { body: RECONNECT });
+    assert.deepEqual(r.json, { connected: true });
+    assert.equal(reads, 3);
+    assert.deepEqual(opsOf(s), []);
+  } finally { await s.close(); }
+});
+
+test('reconectar: si no se puede leer el estado, 502 sin desvincular', async () => {
+  const s = await setup();
+  try {
+    await provisioned(s);
+    Object.assign(s.ac.state.sessions.get('sess1'), { paired: true, state: 'connecting' });
+    s.ac.state.fail = 'list';
+    assert.equal((await s.call('POST', '/inbox/reconnect', { body: RECONNECT })).status, 502);
+    assert.deepEqual(opsOf(s), []);
+  } finally { await s.close(); }
+});
+
+// escanea un teléfono: CallFull queda conectado y guarda ese número como lastJid
+async function scan(s, phone) {
+  const jid = `${phone}:3@s.whatsapp.net`;
+  Object.assign(s.ac.state.sessions.get('sess1'), { paired: true, state: 'open', jid, lastJid: jid });
+  s.astracalls._onEvent({ type: 'auth-state', sessionId: 'sess1', state: 'open', paired: true, qr: '' });
+  s.astracalls._onEvent({ type: 'session-list', sessions: [{ id: 'sess1', state: 'open', paired: true, jid }] });
+}
+
+async function reconnectAndScan(s, phone, body = RECONNECT) {
+  const r = await s.call('POST', '/inbox/reconnect', { body });
+  assert.equal(r.status, 201);
+  await scan(s, phone);
+  const path = `/provision/${r.json.provisionId}/status`;
+  return { path, st: (await s.call('GET', path)).json };
+}
+
+const OWN = '525512345678';
+const OTHER = '5219999999999';
+
+test('reconectar con QR: otro número se rechaza y después entra el de la bandeja', async () => {
+  const s = await setup();
+  try {
+    await provisioned(s);
+    s.ac.state.sessions.get('sess1').lastJid = `${OWN}:12@s.whatsapp.net`;
+    const bad = await reconnectAndScan(s, OTHER);
+    assert.equal(bad.st.state, 'mismatch');
+    assert.equal(bad.st.scannedPhone, OTHER);
+    assert.equal(bad.st.expectedPhone, OWN);
+    assert.equal((await s.call('GET', bad.path)).json.expectedPhone, OWN);
+    assert.equal(s.ac.state.calls.filter((c) => c.op === 'logout').length, 1);
+    assert.ok(!s.ac.state.calls.some((c) => c.op === 'deleteSession'));
+    // CallFull ya tiene el número equivocado como lastJid: se sigue esperando el de la bandeja
+    assert.equal((await reconnectAndScan(s, OWN)).st.state, 'connected');
+    assert.equal(s.provisioner.expectedPhones.size, 0);
+  } finally { await s.close(); }
+});
+
+test('reconectar con código: se puede cambiar de número, también tras un rechazo con QR', async () => {
+  const s = await setup();
+  try {
+    await provisioned(s);
+    s.ac.state.sessions.get('sess1').lastJid = `${OWN}:12@s.whatsapp.net`;
+    assert.equal((await reconnectAndScan(s, OTHER)).st.state, 'mismatch');
+    const ok = await reconnectAndScan(s, OTHER, { ...RECONNECT, method: 'code', phone: OTHER });
+    assert.equal(ok.st.state, 'connected');
+    assert.equal(s.provisioner.expectedPhones.size, 0);
+  } finally { await s.close(); }
+});
+
 test('desconectar y reconectar: si CallFull falla, el cliente no ve el error técnico', async () => {
   const s = await setup();
   try {

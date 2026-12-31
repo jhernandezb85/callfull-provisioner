@@ -282,6 +282,7 @@ async function setup({ cwOpts, acOpts, env, capi } = {}) {
     return { capiStore: new CapiStore({ file: path.join(dir, 'capi.json'), secret: 's3cr3t' }), capiSender: { verifyDataset: async () => 'Dataset' } };
   })() : {};
   const provisioner = new Provisioner({ cfg, chatwoot, astracalls, log, evolution, ...capiOpts });
+  provisioner.recheckMs = 0;
   const app = createApp({ cfg, provisioner, log });
   const { server, url } = await listen(app);
   const call = (method, path, { body, headers, devise = DEVISE, origin = 'https://crm.example.com' } = {}) =>
