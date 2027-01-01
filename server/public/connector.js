@@ -341,7 +341,7 @@
     '.astra-md code{font:12px ui-monospace,SFMono-Regular,Menlo,monospace;background:var(--a-soft);padding:1px 5px;border-radius:4px}',
     '.astra-md .astra-imp{margin-top:12px;padding:12px;border-radius:10px;border:1px solid var(--a-bd);color:var(--a-fg);font-size:13px;line-height:1.4}',
     '.astra-md .astra-imp-head{display:flex;align-items:center;gap:10px}',
-    '.astra-md .astra-imp-head>span:nth-child(3){margin-left:auto;color:var(--a-mut)}',
+    '.astra-md .astra-imp-head>span:nth-child(3){margin-left:auto;color:var(--a-mut);white-space:nowrap}',
     '.astra-md .astra-imp .astra-sp{flex:0 0 auto}',
     '.astra-md .astra-lb h3{position:relative}',
     '.astra-md .astra-tip-w>span:first-child{display:inline-block;margin-left:6px;padding:0 4px;color:var(--a-mut);font-weight:400;cursor:help}',
