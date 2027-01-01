@@ -109,6 +109,19 @@ class AstraCallsClient {
     return r.status === 404 ? null : r.data;
   }
 
+  /** Estado de la sincronización de etiquetas; null si CallFull no tiene la ruta (404, o 405: solo tiene el POST). */
+  async getLabelsSync(sid) {
+    const r = await this._req('GET', `/api/sessions/${encodeURIComponent(sid)}/labels/sync`, undefined, { raw: true });
+    if (r.status === 404 || r.status === 405) return null;
+    if (r.status !== 200) throw new HttpError(502, 'No se pudo consultar las etiquetas. Inténtalo de nuevo en unos segundos.', 'astracalls_error');
+    return r.data;
+  }
+
+  /** Arranca la sincronización. Devuelve { status, data }: el motivo de un rechazo se traduce arriba. */
+  async startLabelsSync(sid) {
+    return this._req('POST', `/api/sessions/${encodeURIComponent(sid)}/labels/sync`, { dryRun: false }, { raw: true });
+  }
+
   /** GET /api/sessions/{sid}/chatwoot → config (sin token); null si la sesión no existe. */
   async getChatwootCfg(sid) {
     const r = await this._req('GET', `/api/sessions/${encodeURIComponent(sid)}/chatwoot`, undefined, { allow404: true });

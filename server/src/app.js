@@ -173,6 +173,22 @@ function createApp({ cfg, provisioner, log, capiSender }) {
     res.json(await provisioner.importStatus(devise, req.query.accountId, req.query.inboxId));
   }));
 
+  // etiquetas de WhatsApp Business → contactos del CRM (la tarjeta consulta cada 5 s mientras corre)
+  api.get('/inbox/labels-sync', wrap(async (req, res) => {
+    readLimit(req);
+    const devise = needDevise(req);
+    res.setHeader('Cache-Control', 'no-store');
+    res.json(await provisioner.labelsSync(devise, req.query.accountId, req.query.inboxId));
+  }));
+
+  api.post('/inbox/labels-sync', wrap(async (req, res) => {
+    writeLimit(req);
+    const devise = needDevise(req);
+    const b = req.body || {};
+    res.setHeader('Cache-Control', 'no-store');
+    res.status(202).json(await provisioner.startLabelsSync(devise, b.accountId, b.inboxId));
+  }));
+
   api.put('/inbox/settings', wrap(async (req, res) => {
     writeLimit(req);
     const devise = needDevise(req);

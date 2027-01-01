@@ -1205,3 +1205,121 @@ test('avance: para con la pestaña oculta y al salir de la bandeja', async (t) =
   await tick(100);
   assert.equal(c.polls(), n, 'sin tarjeta no consulta');
 });
+
+// ---------- etiquetas de WhatsApp Business ----------
+async function labelsCard(reply, { connected = true, start } = {}) {
+  const dom = boot('https://crm.example.com/app/accounts/1/settings/inboxes/38/configuration', SETTINGS_PAGE(), COOKIE);
+  const real = dom.window.setTimeout.bind(dom.window);
+  dom.window.setTimeout = (fn, ms) => real(fn, ms === 5000 ? 20 : ms); // acelera los 5 s
+  const calls = mockApi(dom, {
+    'GET /inbox/settings': () => [200, { ...MANAGED, connected }],
+    'GET /inbox/mcp-keys': () => [200, { endpoint: 'x', max: 1, keys: [] }],
+    'GET /inbox/import-status': () => [200, { state: 'none' }],
+    'GET /inbox/labels-sync': reply,
+    'POST /inbox/labels-sync': start || (() => [202, { started: true }]),
+  });
+  const d = dom.window.document;
+  d.body.appendChild(d.createElement('i'));
+  await tick(150);
+  const section = d.querySelector('[data-astra-labels]');
+  const btn = [...section.querySelectorAll('button')].find((b) => b.textContent === 'Sincronizar etiquetas');
+  const count = (key) => calls.filter((c) => c.key === key).length;
+  return { dom, d, section, btn, calls, count, shown: () => section.style.display !== 'none' };
+}
+const lab = (state, extra = {}) => () => [200, { state, stage: 'labels', labels: null, done: 0, total: 0, existing: 0, created: 0, conversationsLabeled: 0, withoutPhone: 0, finishedAt: null, reason: '', ...extra }];
+
+test('etiquetas: cada estado pinta lo suyo y el botón apagado no llama', async () => {
+  const cases = [
+    { reply: lab('ready'), off: false, yes: [/Si un contacto no existe, lo crea\./, /«cliente_vip»/], no: [/Listo|Sincronizando|Primero/] },
+    { reply: lab('waiting_import'), off: true, yes: [/Primero tienen que terminar de llegar tus conversaciones\./], no: [] },
+    { reply: lab('offline'), off: true, yes: [/Primero reconecta el número\./], no: [] },
+    { reply: lab('ready'), connected: false, off: true, yes: [/Primero reconecta el número\./], no: [] },
+    { reply: lab('running'), off: true, yes: [/Sincronizando…/, /1\. Lista de etiquetas/, /sigue sola/], no: [/ de \d/] },
+    { reply: lab('running', { stage: 'contacts', labels: 6, done: 120, total: 340 }), connected: false, off: true, yes: [/6 etiquetas/, /120 de 340/], no: [/reconecta/] },
+    { reply: lab('done', { labels: 6, existing: 250, created: 90, conversationsLabeled: 245, withoutPhone: 1, finishedAt: Date.now() }), off: false,
+      yes: [/Listo ✓/, /340 contactos con sus etiquetas: 250 ya estaban y 90 son nuevos\./, /También se etiquetaron 245 conversaciones\./, /1 chat quedó fuera: WhatsApp no nos dio su número\./, /Última vez: hoy, \d\d:\d\d\. Si etiquetas más chats/], no: [] },
+    { reply: lab('done', { labels: 1, existing: 0, created: 1, conversationsLabeled: 1, withoutPhone: 2 }), off: false,
+      yes: [/1 contacto con sus etiquetas: es nuevo\./, /También se etiquetó 1 conversación\./, /2 chats quedaron fuera/], no: [/Última vez|undefined/] },
+    { reply: lab('done', { labels: 2, existing: 1, created: 0 }), off: false, yes: [/1 contacto con sus etiquetas: ya estaba\./], no: [/También|fuera/] },
+    { reply: lab('done', { labels: 2 }), off: false, yes: [/0 contactos con sus etiquetas\./], no: [/ya esta|nuevo\./, /También/] },
+    { reply: lab('done', { labels: 0 }), off: false, yes: [/No encontramos etiquetas ni listas en este número\. ¿Es WhatsApp Business\?/], no: [/Listo|contactos con/] },
+    { reply: () => [200, { state: 'done' }], off: false, yes: [/0 contactos/], no: [/undefined|NaN|No encontramos/] },
+    { reply: lab('failed', { reason: '<img src=x onerror=alert(1)>' }), off: false, yes: [/<img src=x/], no: [] },
+    { reply: lab('failed'), off: false, yes: [/No se pudieron sincronizar las etiquetas\. Inténtalo de nuevo\./], no: [] },
+  ];
+  for (const k of cases) {
+    const c = await labelsCard(k.reply, { connected: k.connected !== false });
+    const label = JSON.stringify(k.reply()[1]);
+    assert.ok(c.shown(), label);
+    for (const re of k.yes) assert.match(c.section.textContent, re, label);
+    for (const re of k.no) assert.doesNotMatch(c.section.textContent, re, label);
+    assert.equal(c.btn.disabled, k.off, label);
+    assert.equal(c.section.querySelector('img'), null, 'el motivo es texto');
+    if (k.off) {
+      c.btn.click();
+      assert.equal(c.d.querySelector('.astra-ov'), null, label);
+    }
+    c.dom.window.close();
+  }
+});
+
+test('etiquetas: sin la ruta en CallFull la sección no sale', async () => {
+  for (const reply of [lab('none'), () => [404, { error: 'no' }]]) {
+    const c = await labelsCard(reply);
+    assert.equal(c.shown(), false);
+    await tick(100);
+    assert.equal(c.count('GET /inbox/labels-sync'), 1, 'no insiste');
+    c.dom.window.close();
+  }
+});
+
+test('etiquetas: la ventana avisa, no se cierra fuera, confirma una vez y sigue hasta terminar', async (t) => {
+  let reply = lab('ready');
+  const c = await labelsCard(() => reply(), { start: () => { reply = lab('running', { stage: 'contacts', labels: 6, done: 1, total: 3 }); return [202, {}]; } });
+  t.after(() => c.dom.window.close());
+  const button = (root, text) => [...root.querySelectorAll('button')].find((b) => b.textContent === text);
+  c.btn.click();
+  const ov = () => c.d.querySelector('.astra-ov');
+  assert.match(ov().querySelector('.astra-alert').textContent, /Tus automatizaciones pueden volver a iniciarse.*«Conversación actualizada».*desactívalas primero\./);
+  ov().click();
+  button(ov(), 'Cancelar').click();
+  assert.equal(c.count('POST /inbox/labels-sync'), 0);
+  c.btn.click();
+  const yes = button(ov(), 'Sincronizar etiquetas');
+  yes.click();
+  yes.click();
+  await tick(150);
+  assert.deepEqual(c.calls.filter((x) => x.key === 'POST /inbox/labels-sync').map((x) => x.body), [{ accountId: 1, inboxId: 38 }]);
+  assert.equal(ov(), null);
+  assert.match(c.section.textContent, /1 de 3/);
+  reply = lab('done', { labels: 6, existing: 3 });
+  await tick(100);
+  const n = c.count('GET /inbox/labels-sync');
+  await tick(100);
+  assert.equal(c.count('GET /inbox/labels-sync'), n, 'terminado: no consulta más');
+  assert.match(c.section.textContent, /3 contactos con sus etiquetas/);
+});
+
+test('etiquetas: el rechazo se ve en la ventana; 409 apaga el botón, otro fallo deja reintentar', async () => {
+  for (const [status, off] of [[409, true], [502, false]]) {
+    const c = await labelsCard(lab('ready'), { start: () => [status, { error: 'Motivo claro' }] });
+    c.btn.click();
+    const yes = [...c.d.querySelectorAll('.astra-ov button')].find((b) => b.textContent === 'Sincronizar etiquetas');
+    yes.click();
+    await tick(100);
+    assert.match(c.d.querySelector('.astra-ov .astra-err').textContent, /Motivo claro/);
+    assert.equal(yes.disabled, off);
+    c.dom.window.close();
+  }
+});
+
+test('etiquetas: para de consultar al salir de la bandeja', async (t) => {
+  const c = await labelsCard(lab('running'));
+  t.after(() => c.dom.window.close());
+  await tick(200);
+  c.dom.window.history.pushState({}, '', '/app/accounts/1/dashboard');
+  await tick(100);
+  const n = c.count('GET /inbox/labels-sync');
+  await tick(100);
+  assert.equal(c.count('GET /inbox/labels-sync'), n);
+});

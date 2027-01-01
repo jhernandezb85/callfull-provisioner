@@ -121,6 +121,8 @@ Bandejas ya conectadas (el script las muestra al final de la pestaña **Configur
 - `PUT /inbox/settings` `{accountId, inboxId, recording?, mirrorApi?, importHistory?, importHistoryDays?}` → misma forma
 - `POST /inbox/disconnect` `{accountId, inboxId}` → `{connected: false, …}` (misma forma): desvincula el número; conserva la bandeja y las conversaciones
 - `POST /inbox/reconnect` `{accountId, inboxId, method:"qr"|"code", phone?}` → `201 {provisionId}`, o `200 {connected: true}` si ya estaba conectado. Con `qr` solo vale el número de la bandeja; con `code`, `phone` es obligatorio y puede ser otro
+- `GET /inbox/labels-sync?accountId&inboxId` → `{state: none|waiting_import|ready|running|done|failed|offline, stage: labels|contacts, labels, done, total, existing, created, conversationsLabeled, withoutPhone, finishedAt, reason}` (etiquetas de WhatsApp Business → CRM; `none` si CallFull no tiene la función)
+- `POST /inbox/labels-sync` `{accountId, inboxId}` → `202 {started: true}`; `409` o `429` con el motivo
 - `GET /inbox/mcp-keys?accountId&inboxId` → `{endpoint, max, keys:[{id, name, prefix, readOnly, createdAt, lastUsedAt}]}` (nunca incluye el secreto)
 - `POST /inbox/mcp-keys` `{accountId, inboxId, name, readOnly}` → `201 {key, secret, endpoint, url}` (el secreto se muestra **una sola vez**; `409` si la bandeja ya tiene su llave)
 - `GET /aviso-ia` → página pública con el aviso de uso responsable de IA (bloqueos, spam, privacidad, responsabilidad)

@@ -9,6 +9,11 @@ function clampDays(v) {
   return [7, 30, 90].includes(n) ? n : 30;
 }
 
+/** Motivo de CallFull para mostrar al cliente: texto corto, nunca una ruta ni un error HTTP. */
+function clientReason(v) {
+  return typeof v === 'string' && v.length <= 300 && !/\/api\/|https?\b/i.test(v) ? v.trim() : '';
+}
+
 function hostOf(u) {
   try { return new URL(String(u)).host.toLowerCase(); } catch { return ''; }
 }
@@ -659,6 +664,41 @@ class Provisioner {
       conversations: Number.isInteger(d.conversations) && d.conversations > 0 ? d.conversations : 0,
       finishedAt: finished > 0 ? finished : null,
     };
+  }
+
+  /** Estado de la sincronización de etiquetas: solo los campos del contrato, ya validados. */
+  async labelsSync(devise, accountId, inboxId) {
+    const { sid } = await this._resolveInbox(devise, accountId, inboxId);
+    const d = (await this.ac.getLabelsSync(sid)) || {};
+    const int = (v) => (Number.isInteger(v) && v > 0 ? v : 0);
+    const finished = Date.parse(d.finishedAt);
+    return {
+      state: ['waiting_import', 'ready', 'running', 'done', 'failed', 'offline'].includes(d.state) ? d.state : 'none',
+      stage: d.stage === 'contacts' ? 'contacts' : 'labels',
+      // null = CallFull no lo mandó (no es lo mismo que "no hay etiquetas")
+      labels: Number.isInteger(d.labels) && d.labels >= 0 ? d.labels : null,
+      done: int(d.done),
+      total: int(d.total),
+      existing: int(d.existing),
+      created: int(d.created),
+      conversationsLabeled: int(d.conversationsLabeled),
+      withoutPhone: int(d.withoutPhone),
+      finishedAt: finished > 0 ? finished : null,
+      reason: clientReason(d.reason),
+    };
+  }
+
+  async startLabelsSync(devise, accountId, inboxId) {
+    const { sid, acct, inbox } = await this._resolveInbox(devise, accountId, inboxId);
+    const r = await this.ac.startLabelsSync(sid);
+    if (r.status === 200 || r.status === 202) {
+      this.log.info('[labels] sincronización pedida', { accountId: acct, inboxId: inbox });
+      return { started: true };
+    }
+    this.log.warn('[labels] CallFull rechazó la sincronización', { accountId: acct, inboxId: inbox, status: r.status });
+    const reason = r.status === 409 || r.status === 429 ? clientReason(r.data && r.data.error) : '';
+    if (reason) throw new HttpError(r.status, reason, 'labels_rejected');
+    throw new HttpError(502, 'No se pudo iniciar la sincronización. Inténtalo de nuevo en unos minutos.', 'astracalls_error');
   }
 
   async inboxSettings(devise, accountId, inboxId) {

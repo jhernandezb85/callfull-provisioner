@@ -343,6 +343,12 @@
     '.astra-md .astra-imp-head{display:flex;align-items:center;gap:10px}',
     '.astra-md .astra-imp-head>span:nth-child(3){margin-left:auto;color:var(--a-mut)}',
     '.astra-md .astra-imp .astra-sp{flex:0 0 auto}',
+    '.astra-md .astra-lb h3{position:relative}',
+    '.astra-md .astra-tip-w>span:first-child{display:inline-block;margin-left:6px;padding:0 4px;color:var(--a-mut);font-weight:400;cursor:help}',
+    '.astra-md .astra-tip{display:none;position:absolute;z-index:2;left:0;right:0;top:100%;padding:12px 14px;border-radius:10px;background:#1c1e21;color:#fff;font-size:12px;font-weight:400;line-height:1.6}',
+    '.astra-md .astra-tip-w:hover .astra-tip,.astra-md .astra-tip-w:focus-within .astra-tip{display:block}',
+    '.astra-md .astra-bar{height:8px;border-radius:999px;background:var(--a-soft);overflow:hidden;margin-top:8px}',
+    '.astra-md .astra-bar>div{height:100%;background:var(--a-ac)}',
     '@keyframes astra-spin{to{transform:rotate(360deg)}}'
   ].join('');
 
@@ -1011,7 +1017,45 @@
   // ---- avance de las conversaciones importadas ----
   var IMPORT_POLL_MS = 10000;
   var IMPORT_KEEP_MS = 7 * 86400000; // el resultado se ve 7 días
-  var importStop = null; // detiene la consulta de la tarjeta que está dibujada
+  var cardStops = []; // detienen las consultas de la tarjeta que está dibujada
+
+  /**
+   * Consulta `path` ahora y cada `ms` mientras `render(estado)` devuelva true, con la
+   * tarjeta y la pestaña a la vista. Devuelve la función que vuelve a consultar ya.
+   */
+  function watchCard(card, path, ms, render) {
+    var timer = null, busy = false, again = false, live = true;
+    function check() {
+      clearTimeout(timer);
+      if (!live || busy || document.hidden) return;
+      busy = true;
+      api('GET', path).then(function (st) {
+        live = render(st);
+      }, function (e) {
+        // un fallo suelto no borra lo que se ve; sin permiso o sin ruta no se insiste
+        if (e.status === 401 || e.status === 403 || e.status === 404) live = false;
+      }).then(function () {
+        busy = false;
+        if (again) { again = false; live = true; check(); return; }
+        if (live) timer = setTimeout(function () { if (card.isConnected) check(); else stop(); }, ms);
+      });
+    }
+    function onVisible() {
+      if (!card.isConnected) return stop();
+      if (document.hidden) clearTimeout(timer); else check();
+    }
+    function stop() {
+      live = false;
+      again = false;
+      clearTimeout(timer);
+      document.removeEventListener('visibilitychange', onVisible);
+    }
+    document.addEventListener('visibilitychange', onVisible);
+    cardStops.push(stop);
+    check();
+    // si hay una consulta en vuelo, su respuesta puede ser vieja: se repite al terminar
+    return function () { if (busy) again = true; else { live = true; check(); } };
+  }
 
   function whenText(ms) {
     var d = new Date(ms);
@@ -1056,46 +1100,149 @@
 
   /** Dibuja el avance en `box` y lo consulta cada 10 s mientras estén llegando. */
   function watchImport(card, box, q, connected) {
-    var timer = null, busy = false, live = true, shown = '';
+    var shown = '';
     // el número cambia en cada consulta: fuera del anuncio del lector de pantalla
     var count = el('span', { 'aria-live': 'off' });
-    function render(st) {
+    watchCard(card, '/inbox/import-status' + q, IMPORT_POLL_MS, function (st) {
       var kind = importKind(st, connected());
       count.textContent = st.conversations ? st.conversations + ' hasta ahora' : '';
-      if (kind === shown) return;
-      shown = kind;
-      box.textContent = '';
-      box.className = kind === 'interrupted' ? 'astra-alert' : 'astra-imp';
-      box.style.display = kind ? '' : 'none';
-      if (kind) importNodes(kind, st, count).forEach(function (n) { box.appendChild(n); });
+      if (kind !== shown) {
+        shown = kind;
+        box.textContent = '';
+        box.className = kind === 'interrupted' ? 'astra-alert' : 'astra-imp';
+        box.style.display = kind ? '' : 'none';
+        if (kind) importNodes(kind, st, count).forEach(function (n) { box.appendChild(n); });
+      }
+      return st.state === 'waiting' || st.state === 'running';
+    });
+  }
+
+  // ---- etiquetas de WhatsApp Business ----
+  var LABELS_POLL_MS = 5000;
+
+  function labelsResult(st) {
+    var line = function (text) { return el('div', { class: 'astra-h', text: text }); };
+    if (st.labels === 0) return [line('No encontramos etiquetas ni listas en este número. ¿Es WhatsApp Business?')];
+    var existing = st.existing || 0, created = st.created || 0, total = existing + created;
+    var head = total === 1 ? '1 contacto con sus etiquetas' : total + ' contactos con sus etiquetas';
+    if (total) {
+      head += ': ' + (total === 1 ? (existing ? 'ya estaba' : 'es nuevo')
+        : existing + (existing === 1 ? ' ya estaba y ' : ' ya estaban y ') + created + (created === 1 ? ' es nuevo' : ' son nuevos'));
     }
-    function check() {
-      clearTimeout(timer);
-      if (!live || busy || document.hidden) return;
-      busy = true;
-      api('GET', '/inbox/import-status' + q).then(function (st) {
-        render(st);
-        live = st.state === 'waiting' || st.state === 'running';
+    var conv = st.conversationsLabeled, out = st.withoutPhone;
+    return [
+      el('div', { class: 'astra-imp-head' }, [el('span', { class: 'astra-on-t', 'aria-hidden': 'true', text: '✓' }), el('span', { text: head + '.' })]),
+      conv ? line(conv === 1 ? 'También se etiquetó 1 conversación.' : 'También se etiquetaron ' + conv + ' conversaciones.') : null,
+      out ? line(out === 1 ? '1 chat quedó fuera: WhatsApp no nos dio su número.' : out + ' chats quedaron fuera: WhatsApp no nos dio su número.') : null,
+      line((st.finishedAt ? 'Última vez: ' + whenText(st.finishedAt) + '. ' : '') + 'Si etiquetas más chats en el celular, vuelve a tocar el botón.')
+    ];
+  }
+
+  function labelsProgress(st) {
+    var contacts = st.stage === 'contacts';
+    var tick = function () { return el('span', { class: 'astra-on-t', 'aria-hidden': 'true', text: '✓' }); };
+    var spin = function () { return el('span', { class: 'astra-sp', 'aria-hidden': 'true' }); };
+    var step = function (icon, title, right) { return el('div', { class: 'astra-imp-head' }, [icon, el('span', { text: title }), el('span', { text: right })]); };
+    var nodes = [
+      step(contacts ? tick() : spin(), '1. Lista de etiquetas', contacts && st.labels ? st.labels + (st.labels === 1 ? ' etiqueta' : ' etiquetas') : ''),
+      step(contacts ? spin() : el('span', { style: 'width:14px' }), '2. Etiquetas de cada contacto', contacts && st.total ? st.done + ' de ' + st.total : '')
+    ];
+    if (contacts && st.total) {
+      var pct = Math.min(100, Math.round(st.done * 100 / st.total));
+      nodes.push(el('div', { class: 'astra-bar', role: 'progressbar', 'aria-label': 'Contactos sincronizados', 'aria-valuemin': '0', 'aria-valuemax': '100', 'aria-valuenow': String(pct) }, [el('div', { style: 'width:' + pct + '%' })]));
+    }
+    nodes.push(el('div', { class: 'astra-h', text: 'Puede tardar varios minutos. Puedes cerrar esta página: sigue sola.' }));
+    return nodes;
+  }
+
+  /** Confirmar antes de copiar las etiquetas: puede despertar automatizaciones del cliente. */
+  function openLabelsSync(accountId, inboxId, refresh) {
+    if (modal) return;
+    openFixed(accountId, 'Sincronizar etiquetas');
+    var owner = modal;
+    var err = el('div', { class: 'astra-err', role: 'alert', style: 'display:none' });
+    var yes = el('button', { class: 'astra-b astra-pri', type: 'button', text: 'Sincronizar etiquetas' });
+    var no = el('button', { class: 'astra-b', type: 'button', text: 'Cancelar', onclick: closeModal });
+    yes.addEventListener('click', function () {
+      yes.disabled = true; no.disabled = true; owner.canEsc = false; err.style.display = 'none';
+      api('POST', '/inbox/labels-sync', { accountId: accountId, inboxId: inboxId }).then(function () {
+        if (modal === owner) closeModal();
+        refresh();
       }, function (e) {
-        // un fallo suelto no borra lo que se ve; sin permiso o sin ruta no se insiste
-        if (e.status === 401 || e.status === 403 || e.status === 404) live = false;
-      }).then(function () {
-        busy = false;
-        if (live) timer = setTimeout(function () { if (card.isConnected) check(); else stop(); }, IMPORT_POLL_MS);
+        refresh();
+        if (modal !== owner) return;
+        no.disabled = false; owner.canEsc = true;
+        yes.disabled = e.status === 409; // cambió la situación: hay que cerrar y mirar la tarjeta
+        err.textContent = e.message; err.style.display = '';
       });
-    }
-    function onVisible() {
-      if (!card.isConnected) return stop();
-      if (document.hidden) clearTimeout(timer); else check();
-    }
-    function stop() {
-      live = false;
-      clearTimeout(timer);
-      document.removeEventListener('visibilitychange', onVisible);
-    }
-    document.addEventListener('visibilitychange', onVisible);
-    importStop = stop;
-    check();
+    });
+    setBox([
+      el('h2', { text: '¿Sincronizar las etiquetas de WhatsApp?' }),
+      el('p', { text: 'Cada contacto recibirá las etiquetas (o listas) que tiene en tu WhatsApp, y también su conversación más reciente, si ya existe. Los contactos que no estén en el CRM se crearán.' }),
+      el('p', { text: 'No se borra nada. Con muchos contactos puede tardar varios minutos.' }),
+      el('div', { class: 'astra-alert' }, [
+        el('span', { class: 'astra-alert-i', 'aria-hidden': 'true', text: '⚠' }),
+        el('div', null, [
+          el('strong', { text: 'Tus automatizaciones pueden volver a iniciarse' }),
+          ' y escribir a tus clientes. Pasa con las que usan alguna de estas etiquetas y con las que empiezan con «Conversación actualizada», aunque no usen etiquetas. Para evitarlo, desactívalas primero.'
+        ])
+      ]),
+      err,
+      el('div', { class: 'astra-row' }, [no, yes])
+    ], true);
+  }
+
+  /** Sección de etiquetas: oculta hasta que CallFull responde con un estado (sin la ruta no sale). */
+  function labelsSection(card, accountId, inboxId, q, connected) {
+    var tipId = 'astra-labels-tip';
+    var info = el('span', { tabindex: '0', role: 'button', 'aria-label': 'Más sobre las etiquetas', 'aria-describedby': tipId, text: 'ⓘ' });
+    info.addEventListener('keydown', function (e) { if (e.key === 'Escape') info.blur(); });
+    var tip = el('span', { class: 'astra-tip', id: tipId, role: 'tooltip' }, [
+      el('strong', { text: 'Se copian de WhatsApp al CRM, no al revés.' }),
+      ' Lo que cambies en el CRM no pasa al celular.'
+    ].concat([
+      'Solo funciona con WhatsApp Business.',
+      'Solo suma: las etiquetas que ya tenías en el CRM se conservan.',
+      'Se etiqueta la conversación más reciente de esta bandeja, esté abierta o resuelta. Puede subir en tu lista.',
+      'Los contactos nuevos llegan con nombre, número y etiquetas, sin conversación.',
+      'Los nombres se ajustan: «Cliente VIP» queda «cliente_vip».',
+      'Los grupos no se incluyen.'
+    ].map(function (t) { return el('span', { style: 'display:block', text: '• ' + t }); })));
+    var btn = el('button', { class: 'astra-b', type: 'button', text: 'Sincronizar etiquetas' });
+    var why = el('span', { class: 'astra-h', role: 'status', style: 'margin-top:0' });
+    var box = el('div', { style: 'display:none' });
+    var section = el('div', { class: 'astra-lb', 'data-astra-labels': '1', style: 'display:none' }, [
+      el('h3', null, ['Etiquetas de WhatsApp Business', el('span', { class: 'astra-tip-w' }, [info, tip])]),
+      el('div', { class: 'astra-h' }, [
+        'Copia tus etiquetas de WhatsApp (en algunos celulares se llaman «Listas») y se las añade a cada contacto del CRM y a su conversación más reciente. ',
+        el('strong', { text: 'Si un contacto no existe, lo crea.' })
+      ]),
+      el('div', { class: 'astra-inrow' }, [btn, why]),
+      box
+    ]);
+    var refresh = watchCard(card, '/inbox/labels-sync' + q, LABELS_POLL_MS, function (st) {
+      var s = st.state;
+      section.style.display = s === 'none' ? 'none' : '';
+      // una sincronización en marcha sigue aunque el número se desconecte
+      var off = s !== 'running' && (s === 'offline' || !connected());
+      btn.disabled = off || s === 'running' || s === 'waiting_import';
+      var text = s === 'running' ? 'Sincronizando…'
+        : off ? 'Primero reconecta el número.'
+        : s === 'waiting_import' ? 'Primero tienen que terminar de llegar tus conversaciones.'
+        : s === 'done' && st.labels !== 0 ? 'Listo ✓' : '';
+      if (why.textContent !== text) why.textContent = text;
+      var nodes = s === 'running' ? labelsProgress(st)
+        : s === 'done' ? labelsResult(st)
+        : s === 'failed' ? [el('span', { class: 'astra-alert-i', 'aria-hidden': 'true', text: '⚠' }), el('span', { text: st.reason || 'No se pudieron sincronizar las etiquetas. Inténtalo de nuevo.' })]
+        : [];
+      box.textContent = '';
+      box.className = s === 'failed' ? 'astra-alert' : 'astra-imp astra-ind';
+      box.style.display = nodes.length ? '' : 'none';
+      nodes.forEach(function (n) { if (n) box.appendChild(n); });
+      return s === 'running' || s === 'waiting_import';
+    });
+    btn.addEventListener('click', function () { openLabelsSync(accountId, inboxId, refresh); });
+    return section;
   }
 
   function buildInboxCard(accountId, inboxId, data) {
@@ -1344,6 +1491,7 @@
       el('label', { class: 'astra-ck' }, [hist, 'Importar conversaciones anteriores de los últimos', days]),
       el('div', { class: 'astra-h astra-ind', text: 'Solo aplica la próxima vez que se vincule el número (WhatsApp envía el historial al vincular).' }),
       saved,
+      labelsSection(card, accountId, inboxId, q, function () { return data.connected; }),
       el('h3', { text: 'Conectar tu IA (MCP)' }),
       el('p', { text: 'Crea una llave para que un asistente de IA (Claude, ChatGPT, n8n…) use este número: leer y enviar mensajes, ver contactos y hacer llamadas. La llave solo da acceso a este número y no permite desconectarlo ni cambiar su configuración. Guárdala en un lugar seguro: solo se muestra una vez y cada bandeja tiene una sola llave.' }),
       el('div', { class: 'astra-h', text: 'Servidor MCP: ' + (data.mcpEndpoint || '') }),
@@ -1405,7 +1553,8 @@
   }
 
   function removeInboxCards() {
-    if (importStop) { importStop(); importStop = null; }
+    cardStops.forEach(function (stop) { stop(); });
+    cardStops = [];
     Array.prototype.slice.call(document.querySelectorAll('[' + INBOX_ATTR + ']')).forEach(function (n) { if (n.parentNode) n.parentNode.removeChild(n); });
   }
 
