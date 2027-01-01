@@ -1101,6 +1101,6 @@ test('reconectar con QR y otro teléfono: el aviso nombra el número de la bande
   });
   click('Conectar');
   await tick(150);
-  assert.match(d.querySelector('.astra-md').textContent, /El número escaneado \(\+5219999999999\) no es el de esta bandeja \(\+5215512345678\)\./);
+  assert.match(d.querySelector('.astra-md').textContent, /El número escaneado \(\+5219999999999\) no es el de esta bandeja \(\+5215512345678\)\. Si quieres usar otro número, elige "Código de 8 caracteres"\./);
   dom.window.close();
 });

@@ -866,7 +866,7 @@
         if (st.state === 'connected') return renderDone(st);
         if (st.state === 'mismatch') {
           return renderError('El número escaneado (+' + (st.scannedPhone || '') + ') ' +
-            (st.expectedPhone ? 'no es el de esta bandeja (+' + st.expectedPhone + ').' : 'no coincide con el que escribiste.'), cur.form);
+            (st.expectedPhone ? 'no es el de esta bandeja (+' + st.expectedPhone + '). Si quieres usar otro número, elige "Código de 8 caracteres".' : 'no coincide con el que escribiste.'), cur.form);
         }
         if (st.state === 'expired' || st.state === 'cancelled') {
           return renderError(st.state === 'expired' ? 'El tiempo para vincular el dispositivo expiró. Inténtalo de nuevo.' : 'La conexión fue cancelada.', cur.form);
