@@ -344,9 +344,10 @@
     '.astra-md .astra-imp-head>span:nth-child(3){margin-left:auto;color:var(--a-mut);white-space:nowrap}',
     '.astra-md .astra-imp .astra-sp{flex:0 0 auto}',
     '.astra-md .astra-lb h3{position:relative}',
-    '.astra-md .astra-tip-w>span:first-child{display:inline-block;margin-left:6px;padding:0 4px;color:var(--a-mut);font-weight:400;cursor:help}',
-    '.astra-md .astra-tip{display:none;position:absolute;z-index:2;left:0;right:0;top:100%;padding:12px 14px;border-radius:10px;background:#1c1e21;color:#fff;font-size:12px;font-weight:400;line-height:1.6}',
-    '.astra-md .astra-tip-w:hover .astra-tip,.astra-md .astra-tip-w:focus-within .astra-tip{display:block}',
+    '.astra-md .astra-tip-w>button{margin-left:6px;padding:0 4px;border:0;border-radius:6px;background:none;color:var(--a-mut);font:inherit;font-weight:400;line-height:inherit;cursor:pointer}',
+    // el borde separa el globo de la tarjeta (en oscuro los dos fondos son casi iguales)
+    '.astra-md .astra-tip{display:none;position:absolute;z-index:2;left:0;right:0;top:100%;padding:12px 14px;border:1px solid #8b8d98;border-radius:10px;background:#1c1e21;color:#fff;font-size:12px;font-weight:400;line-height:1.6;box-shadow:0 8px 24px rgba(0,0,0,.35)}',
+    '.astra-md .astra-tip-w>button[aria-expanded=true]+.astra-tip{display:block}',
     '.astra-md .astra-bar{height:8px;border-radius:999px;background:var(--a-soft);overflow:hidden;margin-top:8px}',
     '.astra-md .astra-bar>div{height:100%;background:var(--a-ac)}',
     '@keyframes astra-spin{to{transform:rotate(360deg)}}'
@@ -1124,15 +1125,20 @@
     var line = function (text) { return el('div', { class: 'astra-h', text: text }); };
     if (st.labels === 0) return [line('No encontramos etiquetas ni listas en este número. ¿Es WhatsApp Business?')];
     var existing = st.existing || 0, created = st.created || 0, total = existing + created;
+    var failed = st.failed || 0;
     var head = total === 1 ? '1 contacto con sus etiquetas' : total + ' contactos con sus etiquetas';
     if (total) {
       head += ': ' + (total === 1 ? (existing ? 'ya estaba' : 'es nuevo')
         : existing + (existing === 1 ? ' ya estaba y ' : ' ya estaban y ') + created + (created === 1 ? ' es nuevo' : ' son nuevos'));
     }
     var conv = st.conversationsLabeled, out = st.withoutPhone;
+    // updated ausente (CallFull anterior): no se sabe si hubo algo nuevo
+    var convLine = st.updated === 0 && !failed ? 'No había etiquetas nuevas que añadir.'
+      : !conv ? '' : conv === 1 ? 'También se etiquetó 1 conversación.' : 'También se etiquetaron ' + conv + ' conversaciones.';
     return [
-      el('div', { class: 'astra-imp-head' }, [el('span', { class: 'astra-on-t', 'aria-hidden': 'true', text: '✓' }), el('span', { text: head + '.' })]),
-      conv ? line(conv === 1 ? 'También se etiquetó 1 conversación.' : 'También se etiquetaron ' + conv + ' conversaciones.') : null,
+      el('div', { class: 'astra-imp-head' }, [el('span', { class: failed ? 'astra-alert-i' : 'astra-on-t', 'aria-hidden': 'true', text: failed ? '⚠' : '✓' }), el('span', { text: head + '.' })]),
+      failed ? el('div', { class: 'astra-alert', text: (failed === 1 ? '1 contacto no se pudo etiquetar.' : failed + ' contactos no se pudieron etiquetar.') + ' Vuelve a tocar el botón.' }) : null,
+      convLine ? line(convLine) : null,
       out ? line(out === 1 ? '1 chat quedó fuera: WhatsApp no nos dio su número.' : out + ' chats quedaron fuera: WhatsApp no nos dio su número.') : null,
       line((st.finishedAt ? 'Última vez: ' + whenText(st.finishedAt) + '. ' : '') + 'Si etiquetas más chats en el celular, vuelve a tocar el botón.')
     ];
@@ -1192,12 +1198,32 @@
     ], true);
   }
 
+  /** Globo de ayuda que abre y cierra con clic; un clic fuera o Escape también lo cierran. */
+  function helpTip(id, label, content) {
+    var btn = el('button', { type: 'button', 'aria-label': label, 'aria-expanded': 'false', 'aria-controls': id, text: 'ⓘ' });
+    var wrap = el('span', { class: 'astra-tip-w' }, [btn, el('span', { class: 'astra-tip', id: id }, content)]);
+    // pointerdown: en iPhone un toque sobre texto no llega como clic; click: activar otro botón con el teclado
+    var events = ['pointerdown', 'click', 'keydown'];
+    function toggle(open) {
+      btn.setAttribute('aria-expanded', String(open));
+      events.forEach(function (type) { document[open ? 'addEventListener' : 'removeEventListener'](type, dismiss, true); });
+    }
+    function dismiss(e) {
+      if (e.type !== 'keydown') {
+        if (!wrap.contains(e.target)) toggle(false);
+        return;
+      }
+      if (e.key !== 'Escape') return;
+      if (wrap.isConnected) e.stopPropagation();
+      toggle(false);
+    }
+    btn.addEventListener('click', function () { toggle(btn.getAttribute('aria-expanded') !== 'true'); });
+    return wrap;
+  }
+
   /** Sección de etiquetas: oculta hasta que CallFull responde con un estado (sin la ruta no sale). */
   function labelsSection(card, accountId, inboxId, q, connected) {
-    var tipId = 'astra-labels-tip';
-    var info = el('span', { tabindex: '0', role: 'button', 'aria-label': 'Más sobre las etiquetas', 'aria-describedby': tipId, text: 'ⓘ' });
-    info.addEventListener('keydown', function (e) { if (e.key === 'Escape') info.blur(); });
-    var tip = el('span', { class: 'astra-tip', id: tipId, role: 'tooltip' }, [
+    var tip = helpTip('astra-labels-tip', 'Más sobre las etiquetas', [
       el('strong', { text: 'Se copian de WhatsApp al CRM, no al revés.' }),
       ' Lo que cambies en el CRM no pasa al celular.'
     ].concat([
@@ -1212,7 +1238,7 @@
     var why = el('span', { class: 'astra-h', role: 'status', style: 'margin-top:0' });
     var box = el('div', { style: 'display:none' });
     var section = el('div', { class: 'astra-lb', 'data-astra-labels': '1', style: 'display:none' }, [
-      el('h3', null, ['Etiquetas de WhatsApp Business', el('span', { class: 'astra-tip-w' }, [info, tip])]),
+      el('h3', null, ['Etiquetas de WhatsApp Business', tip]),
       el('div', { class: 'astra-h' }, [
         'Copia tus etiquetas de WhatsApp (en algunos celulares se llaman «Listas») y se las añade a cada contacto del CRM y a su conversación más reciente. ',
         el('strong', { text: 'Si un contacto no existe, lo crea.' })
@@ -1229,7 +1255,7 @@
       var text = s === 'running' ? 'Sincronizando…'
         : off ? 'Primero reconecta el número.'
         : s === 'waiting_import' ? 'Primero tienen que terminar de llegar tus conversaciones.'
-        : s === 'done' && st.labels !== 0 ? 'Listo ✓' : '';
+        : s === 'done' && st.labels !== 0 && !st.failed ? 'Listo ✓' : '';
       if (why.textContent !== text) why.textContent = text;
       var nodes = s === 'running' ? labelsProgress(st)
         : s === 'done' ? labelsResult(st)

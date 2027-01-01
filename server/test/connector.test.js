@@ -1263,6 +1263,68 @@ test('etiquetas: cada estado pinta lo suyo y el botón apagado no llama', async 
   }
 });
 
+test('etiquetas: nada nuevo y contactos que fallaron', async () => {
+  const done = (extra) => lab('done', { labels: 2, existing: 7, conversationsLabeled: 7, ...extra });
+  const none = /No había etiquetas nuevas que añadir\./;
+  const also = /También se etiquetaron 7 conversaciones\./;
+  const cases = [
+    { extra: { updated: 0 }, yes: [none, /Listo ✓/], no: [also, /no se pud/], icon: '✓' },
+    { extra: { updated: 3 }, yes: [also, /Listo ✓/], no: [none], icon: '✓' },
+    { extra: {}, yes: [also, /Listo ✓/], no: [none], icon: '✓' }, // CallFull anterior: sin updated
+    { extra: { updated: null }, yes: [also], no: [none], icon: '✓' },
+    { extra: { updated: 0, failed: 20 }, yes: [also, /20 contactos no se pudieron etiquetar\. Vuelve a tocar el botón\./], no: [none, /Listo/], icon: '⚠' },
+    { extra: { updated: 5, failed: 1 }, yes: [/1 contacto no se pudo etiquetar\. Vuelve a tocar el botón\./], no: [/Listo/], icon: '⚠' },
+  ];
+  for (const k of cases) {
+    const c = await labelsCard(done(k.extra));
+    const label = JSON.stringify(k.extra);
+    for (const re of k.yes) assert.match(c.section.textContent, re, label);
+    for (const re of k.no) assert.doesNotMatch(c.section.textContent, re, label);
+    assert.equal(c.section.querySelector('.astra-imp-head>span').textContent, k.icon, label);
+    assert.equal(c.btn.disabled, false, label);
+    c.dom.window.close();
+  }
+});
+
+test('etiquetas: el globo ⓘ abre con clic y cierra con otro clic, fuera o Escape', async (t) => {
+  const c = await labelsCard(lab('ready'));
+  t.after(() => c.dom.window.close());
+  const win = c.dom.window;
+  const info = c.section.querySelector('h3 button');
+  const tip = c.d.getElementById(info.getAttribute('aria-controls'));
+  const shown = () => win.getComputedStyle(tip).display !== 'none';
+  const down = (node) => node.dispatchEvent(new win.Event('pointerdown', { bubbles: true }));
+  const key = (k) => info.dispatchEvent(new win.KeyboardEvent('keydown', { key: k, bubbles: true }));
+  assert.equal(info.type, 'button');
+  assert.equal(shown(), false);
+
+  info.click();
+  assert.equal(info.getAttribute('aria-expanded'), 'true');
+  assert.equal(shown(), true);
+  down(tip);
+  tip.click();
+  key('Tab');
+  assert.equal(shown(), true, 'tocar dentro u otra tecla no lo cierra');
+  down(info);
+  info.click();
+  assert.equal(shown(), false);
+
+  for (const close of [() => down(c.d.body), () => c.d.body.click(), () => key('Escape')]) {
+    info.click();
+    close();
+    assert.equal(info.getAttribute('aria-expanded'), 'false');
+    assert.equal(shown(), false);
+  }
+
+  let escapes = 0;
+  c.d.body.addEventListener('keydown', () => { escapes += 1; });
+  info.click();
+  key('Escape');
+  assert.equal(escapes, 0, 'Escape no llega al CRM con el globo abierto');
+  key('Escape');
+  assert.equal(escapes, 1, 'cerrado, no lo retiene');
+});
+
 test('etiquetas: sin la ruta en CallFull la sección no sale', async () => {
   for (const reply of [lab('none'), () => [404, { error: 'no' }]]) {
     const c = await labelsCard(reply);

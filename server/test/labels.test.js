@@ -7,7 +7,7 @@ const { setup } = require('./helpers');
 const BODY = { accountId: 7, inboxName: 'Ventas', phone: '5215512345678', record: false, method: 'qr' };
 const GET = '/inbox/labels-sync?accountId=7&inboxId=100';
 const POST = { body: { accountId: 7, inboxId: 100 } };
-const EMPTY = { stage: 'labels', labels: null, done: 0, total: 0, existing: 0, created: 0, conversationsLabeled: 0, withoutPhone: 0, finishedAt: null, reason: '' };
+const EMPTY = { stage: 'labels', labels: null, done: 0, total: 0, existing: 0, created: 0, conversationsLabeled: 0, withoutPhone: 0, updated: null, failed: 0, finishedAt: null, reason: '' };
 
 async function provisioned(opts) {
   const s = await setup(opts);
@@ -21,10 +21,11 @@ test('labels-sync: estado validado, sin campos de más ni valores inventados', a
   try {
     const get = async (v) => { s.ac.state.labels = v; const r = await s.call('GET', GET); assert.equal(r.status, 200); return r.json; };
     const finishedAt = '2027-01-01T10:42:00Z';
-    const full = { state: 'done', stage: 'contacts', labels: 6, done: 340, total: 340, existing: 250, created: 90, conversationsLabeled: 245, withoutPhone: 1, finishedAt, reason: '' };
+    const full = { state: 'done', stage: 'contacts', labels: 6, done: 340, total: 340, existing: 250, created: 90, conversationsLabeled: 245, withoutPhone: 1, updated: 320, failed: 20, finishedAt, reason: '' };
     assert.deepEqual(await get({ ...full, phones: ['x'] }), { ...full, finishedAt: Date.parse(finishedAt) });
     assert.deepEqual(await get({ state: 'ready' }), { ...EMPTY, state: 'ready' });
-    assert.deepEqual(await get({ state: '<b>', labels: '6', done: '<img>', total: -1 }), { ...EMPTY, state: 'none' });
+    assert.deepEqual(await get({ state: '<b>', labels: '6', done: '<img>', total: -1, updated: '0', failed: -1 }), { ...EMPTY, state: 'none' });
+    assert.equal((await get({ state: 'done', updated: 0 })).updated, 0, '0 no es lo mismo que ausente');
     for (const reason of ['POST /api/v1/accounts falló', 'HTTP 500', 'ver http://10.0.0.1', 'x'.repeat(301), 5]) {
       assert.equal((await get({ state: 'failed', reason })).reason, '', String(reason));
     }

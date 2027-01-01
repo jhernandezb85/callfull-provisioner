@@ -671,18 +671,21 @@ class Provisioner {
     const { sid } = await this._resolveInbox(devise, accountId, inboxId);
     const d = (await this.ac.getLabelsSync(sid)) || {};
     const int = (v) => (Number.isInteger(v) && v > 0 ? v : 0);
+    // null = CallFull no lo mandó (no es lo mismo que 0)
+    const count = (v) => (Number.isInteger(v) && v >= 0 ? v : null);
     const finished = Date.parse(d.finishedAt);
     return {
       state: ['waiting_import', 'ready', 'running', 'done', 'failed', 'offline'].includes(d.state) ? d.state : 'none',
       stage: d.stage === 'contacts' ? 'contacts' : 'labels',
-      // null = CallFull no lo mandó (no es lo mismo que "no hay etiquetas")
-      labels: Number.isInteger(d.labels) && d.labels >= 0 ? d.labels : null,
+      labels: count(d.labels),
       done: int(d.done),
       total: int(d.total),
       existing: int(d.existing),
       created: int(d.created),
       conversationsLabeled: int(d.conversationsLabeled),
       withoutPhone: int(d.withoutPhone),
+      updated: count(d.updated),
+      failed: int(d.failed),
       finishedAt: finished > 0 ? finished : null,
       reason: clientReason(d.reason),
     };
