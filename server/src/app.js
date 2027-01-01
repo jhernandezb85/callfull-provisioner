@@ -165,6 +165,14 @@ function createApp({ cfg, provisioner, log, capiSender }) {
     res.json(await provisioner.inboxSettings(devise, req.query.accountId, req.query.inboxId));
   }));
 
+  // avance de las conversaciones que llegan al vincular (la tarjeta lo consulta cada 10 s)
+  api.get('/inbox/import-status', wrap(async (req, res) => {
+    readLimit(req);
+    const devise = needDevise(req);
+    res.setHeader('Cache-Control', 'no-store');
+    res.json(await provisioner.importStatus(devise, req.query.accountId, req.query.inboxId));
+  }));
+
   api.put('/inbox/settings', wrap(async (req, res) => {
     writeLimit(req);
     const devise = needDevise(req);

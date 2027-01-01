@@ -103,6 +103,12 @@ class AstraCallsClient {
     return String(r.data.code);
   }
 
+  /** Avance de la importación de conversaciones; null si CallFull todavía no tiene la ruta. */
+  async getImportStatus(sid) {
+    const r = await this._req('GET', `/api/sessions/${encodeURIComponent(sid)}/chatwoot/import-status`, undefined, { allow404: true });
+    return r.status === 404 ? null : r.data;
+  }
+
   /** GET /api/sessions/{sid}/chatwoot → config (sin token); null si la sesión no existe. */
   async getChatwootCfg(sid) {
     const r = await this._req('GET', `/api/sessions/${encodeURIComponent(sid)}/chatwoot`, undefined, { allow404: true });

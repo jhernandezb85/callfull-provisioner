@@ -648,6 +648,19 @@ class Provisioner {
     return { sid, cfg, acct, inbox, token };
   }
 
+  /** Avance de las conversaciones que llegan al vincular. Solo pasa estado, cantidad y hora de fin. */
+  async importStatus(devise, accountId, inboxId) {
+    const { sid } = await this._resolveInbox(devise, accountId, inboxId);
+    const d = (await this.ac.getImportStatus(sid)) || {};
+    // CallFull manda RFC3339 (o null); al navegador va en milisegundos
+    const finished = Date.parse(d.finishedAt);
+    return {
+      state: ['waiting', 'running', 'done', 'interrupted'].includes(d.state) ? d.state : 'none',
+      conversations: Number.isInteger(d.conversations) && d.conversations > 0 ? d.conversations : 0,
+      finishedAt: finished > 0 ? finished : null,
+    };
+  }
+
   async inboxSettings(devise, accountId, inboxId) {
     const { sid, cfg, acct, token } = await this._resolveInbox(devise, accountId, inboxId);
     return this._settingsView(sid, await this._upgradeDevice(sid, cfg, acct, token));

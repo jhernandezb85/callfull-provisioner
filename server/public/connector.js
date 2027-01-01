@@ -339,6 +339,10 @@
     '.astra-md ul.astra-list{margin:6px 0 0;padding-left:20px;color:var(--a-mut);list-style:disc}',
     '.astra-md ul.astra-list li{margin:2px 0}',
     '.astra-md code{font:12px ui-monospace,SFMono-Regular,Menlo,monospace;background:var(--a-soft);padding:1px 5px;border-radius:4px}',
+    '.astra-md .astra-imp{margin-top:12px;padding:12px;border-radius:10px;border:1px solid var(--a-bd);color:var(--a-fg);font-size:13px;line-height:1.4}',
+    '.astra-md .astra-imp-head{display:flex;align-items:center;gap:10px}',
+    '.astra-md .astra-imp-head>span:nth-child(3){margin-left:auto;color:var(--a-mut)}',
+    '.astra-md .astra-imp .astra-sp{flex:0 0 auto}',
     '@keyframes astra-spin{to{transform:rotate(360deg)}}'
   ].join('');
 
@@ -1004,6 +1008,96 @@
     return hm.closest('.mx-6') || null;
   }
 
+  // ---- avance de las conversaciones importadas ----
+  var IMPORT_POLL_MS = 10000;
+  var IMPORT_KEEP_MS = 7 * 86400000; // el resultado se ve 7 días
+  var importStop = null; // detiene la consulta de la tarjeta que está dibujada
+
+  function whenText(ms) {
+    var d = new Date(ms);
+    var time = d.toLocaleTimeString('es', { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
+    var day = d.toDateString() === new Date().toDateString() ? 'hoy' : d.toLocaleDateString('es', { day: 'numeric', month: 'short' });
+    return day + ', ' + time;
+  }
+
+  /** Qué recuadro toca (o '' si ninguno). */
+  function importKind(st, connected) {
+    if (st.state === 'waiting') return connected ? 'waiting' : ''; // desconectado manda "Reconectar"
+    if (st.state === 'running') return 'running';
+    if (st.state !== 'done' && st.state !== 'interrupted') return '';
+    return st.finishedAt && Date.now() - st.finishedAt < IMPORT_KEEP_MS ? st.state : '';
+  }
+
+  function importNodes(kind, st, count) {
+    var line = function (kids) { return el('div', { class: 'astra-h' }, kids); };
+    var head = function (icon, title, right) { return el('div', { class: 'astra-imp-head' }, [icon, el('span', { text: title }), right]); };
+    var spin = function () { return el('span', { class: 'astra-sp', 'aria-hidden': 'true' }); };
+    var note = function () {
+      return line(['Entran como ', el('strong', { text: 'resueltas' }), ', para no llenarte la bandeja. Para verlas, elige «Resueltas» en el filtro de conversaciones. Si el contacto te escribe, la suya se reactiva sola.']);
+    };
+    var closeLine = function () { return line(['Puedes cerrar esta página: sigue sola.']); };
+    var n = st.conversations;
+    if (kind === 'waiting') return [head(spin(), 'Esperando tus conversaciones…'), line(['Tu celular las está preparando. Déjalo encendido y con internet.']), closeLine()];
+    if (kind === 'running') return [head(spin(), 'Llegando tus conversaciones…', count), note(), closeLine()];
+    if (kind === 'done') {
+      if (!n) return [el('strong', { text: 'No llegaron conversaciones anteriores.' }), line(['Los mensajes nuevos entran normal.'])];
+      return [head(el('span', { class: 'astra-on-t', 'aria-hidden': 'true', text: '✓' }), n === 1 ? 'Llegó 1 conversación' : 'Llegaron ' + n + ' conversaciones',
+        el('span', { text: whenText(st.finishedAt) })), note()];
+    }
+    var lead = !n ? 'Pueden faltar conversaciones.' : (n === 1 ? 'Llegó 1' : 'Llegaron ' + n) + ' y pueden faltar otras.';
+    return [
+      el('span', { class: 'astra-alert-i', 'aria-hidden': 'true', text: '⚠' }),
+      el('div', null, [
+        el('strong', { text: 'Se cortó la llegada de tus conversaciones.' }),
+        el('div', { text: lead + ' Los mensajes nuevos entran normal. Si necesitas las que faltan, contacta a soporte.' })
+      ])
+    ];
+  }
+
+  /** Dibuja el avance en `box` y lo consulta cada 10 s mientras estén llegando. */
+  function watchImport(card, box, q, connected) {
+    var timer = null, busy = false, live = true, shown = '';
+    // el número cambia en cada consulta: fuera del anuncio del lector de pantalla
+    var count = el('span', { 'aria-live': 'off' });
+    function render(st) {
+      var kind = importKind(st, connected());
+      count.textContent = st.conversations ? st.conversations + ' hasta ahora' : '';
+      if (kind === shown) return;
+      shown = kind;
+      box.textContent = '';
+      box.className = kind === 'interrupted' ? 'astra-alert' : 'astra-imp';
+      box.style.display = kind ? '' : 'none';
+      if (kind) importNodes(kind, st, count).forEach(function (n) { box.appendChild(n); });
+    }
+    function check() {
+      clearTimeout(timer);
+      if (!live || busy || document.hidden) return;
+      busy = true;
+      api('GET', '/inbox/import-status' + q).then(function (st) {
+        render(st);
+        live = st.state === 'waiting' || st.state === 'running';
+      }, function (e) {
+        // un fallo suelto no borra lo que se ve; sin permiso o sin ruta no se insiste
+        if (e.status === 401 || e.status === 403 || e.status === 404) live = false;
+      }).then(function () {
+        busy = false;
+        if (live) timer = setTimeout(function () { if (card.isConnected) check(); else stop(); }, IMPORT_POLL_MS);
+      });
+    }
+    function onVisible() {
+      if (!card.isConnected) return stop();
+      if (document.hidden) clearTimeout(timer); else check();
+    }
+    function stop() {
+      live = false;
+      clearTimeout(timer);
+      document.removeEventListener('visibilitychange', onVisible);
+    }
+    document.addEventListener('visibilitychange', onVisible);
+    importStop = stop;
+    check();
+  }
+
   function buildInboxCard(accountId, inboxId, data) {
     var card = el('div', { class: 'astra-md astra-inline' + (isDark() ? ' astra-dark' : '') });
     card.setAttribute(INBOX_ATTR, accountId + '/' + inboxId);
@@ -1023,6 +1117,7 @@
       el('span', { class: 'astra-alert-i', 'aria-hidden': 'true', text: '⚠' }),
       el('span', { text: 'Hay un problema con la conexión de este número. Contacta a soporte.' })
     ]) : null;
+    var imported = el('div', { role: 'status', 'data-astra-import': '1', style: 'display:none' });
     var rec = el('input', { type: 'checkbox' }); rec.checked = !!data.recording;
     var mirror = el('input', { type: 'checkbox' }); mirror.checked = !!data.mirrorApi;
     var groups = el('input', { type: 'checkbox' }); groups.checked = !!data.groups;
@@ -1226,6 +1321,7 @@
       el('h2', null, ['WhatsApp + Llamadas', pill, connBtn]),
       el('p', { text: 'Opciones de esta bandeja en AstraCalls. Los cambios se guardan al instante.' }),
       problem,
+      imported,
       el('label', { class: 'astra-ck' }, [rec, 'Grabar llamadas']),
       el('label', { class: 'astra-ck' }, [ticks, 'Mostrar checks de entregado y leído']),
       el('div', { class: 'astra-h astra-ind', text: 'Tus mensajes muestran cuándo le llegaron al cliente y cuándo los leyó. Si un mensaje no sale, verás el motivo y podrás reenviarlo.' }),
@@ -1257,6 +1353,7 @@
       keysBox
     ].forEach(function (n) { if (n) card.appendChild(n); });
     loadKeys();
+    watchImport(card, imported, q, function () { return data.connected; });
     return card;
   }
 
@@ -1308,6 +1405,7 @@
   }
 
   function removeInboxCards() {
+    if (importStop) { importStop(); importStop = null; }
     Array.prototype.slice.call(document.querySelectorAll('[' + INBOX_ATTR + ']')).forEach(function (n) { if (n.parentNode) n.parentNode.removeChild(n); });
   }
 

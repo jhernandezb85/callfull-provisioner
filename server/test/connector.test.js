@@ -1104,3 +1104,104 @@ test('reconectar con QR y otro teléfono: el aviso nombra el número de la bande
   assert.match(d.querySelector('.astra-md').textContent, /El número escaneado \(\+5219999999999\) no es el de esta bandeja \(\+5215512345678\)\. Si quieres usar otro número, elige "Código de 8 caracteres"\./);
   dom.window.close();
 });
+
+// ---------- avance de las conversaciones ----------
+async function importCard(reply, { connected = true } = {}) {
+  const dom = boot('https://crm.example.com/app/accounts/1/settings/inboxes/38/configuration', SETTINGS_PAGE(), COOKIE);
+  const real = dom.window.setTimeout.bind(dom.window);
+  dom.window.setTimeout = (fn, ms) => real(fn, ms === 10000 ? 20 : ms); // acelera los 10 s
+  const calls = mockApi(dom, {
+    'GET /inbox/settings': () => [200, { ...MANAGED, connected }],
+    'GET /inbox/mcp-keys': () => [200, { endpoint: 'x', max: 1, keys: [] }],
+    'GET /inbox/import-status': reply,
+  });
+  const d = dom.window.document;
+  d.body.appendChild(d.createElement('i'));
+  await tick(150);
+  const box = d.querySelector('[data-astra-import]');
+  const polls = () => calls.filter((c) => c.key === 'GET /inbox/import-status').length;
+  return { dom, d, box, polls, shown: () => box.style.display !== 'none' };
+}
+const imp = (state, conversations, finishedAt = null) => () => [200, { state, conversations, finishedAt }];
+
+test('avance: cada estado con su texto, singular y ceros', async () => {
+  const now = Date.now();
+  const NOTE = /Entran como resueltas, para no llenarte la bandeja\./;
+  const cases = [
+    [imp('waiting', 0), [/Esperando tus conversaciones…/, /Déjalo encendido y con internet\./, /sigue sola/], [NOTE]],
+    [imp('running', 85), [/Llegando tus conversaciones…/, /85 hasta ahora/, NOTE, /sigue sola/], []],
+    [imp('running', 0), [/Llegando/], [/hasta ahora/]],
+    [imp('done', 212, now), [/✓Llegaron 212 conversacioneshoy, \d\d:\d\d/, NOTE], [/sigue sola/]],
+    [imp('done', 1, now - 2 * 86400000), [/Llegó 1 conversación\d/], [/hoy/]],
+    [imp('done', 0, now), [/No llegaron conversaciones anteriores\.Los mensajes nuevos entran normal\./], [NOTE, /✓/]],
+    [imp('interrupted', 85, now), [/Se cortó la llegada de tus conversaciones\./, /Llegaron 85 y pueden faltar otras\./, /contacta a soporte/], [NOTE, /Reconectar/]],
+    [imp('interrupted', 1, now), [/Llegó 1 y pueden faltar otras\./], []],
+    [imp('interrupted', 0, now), [/Pueden faltar conversaciones\. Los mensajes/], [/Llegaron 0/]],
+  ];
+  for (const [reply, yes, no] of cases) {
+    const c = await importCard(reply);
+    const label = JSON.stringify(reply()[1]);
+    assert.ok(c.shown(), label);
+    assert.equal(c.box.getAttribute('role'), 'status');
+    for (const re of yes) assert.match(c.box.textContent, re, label);
+    for (const re of no) assert.doesNotMatch(c.box.textContent, re, label);
+    c.dom.window.close();
+  }
+});
+
+test('avance: nada con none, pasados 7 días, sin la ruta o esperando desconectado', async () => {
+  const old = Date.now() - 8 * 86400000;
+  for (const [reply, opts] of [
+    [imp('none', 0)], [imp('done', 5, old)], [imp('interrupted', 5, old)], [imp('done', 5)],
+    [() => [404, { error: 'no' }]], [imp('waiting', 0), { connected: false }],
+  ]) {
+    const c = await importCard(reply, opts);
+    assert.equal(c.shown(), false, JSON.stringify(reply()));
+    assert.equal(c.box.textContent, '');
+    c.dom.window.close();
+  }
+});
+
+test('avance: consulta mientras llegan, aguanta un fallo y para al terminar', async (t) => {
+  let reply = imp('running', 3);
+  const c = await importCard(() => reply());
+  t.after(() => c.dom.window.close()); // si algo falla, la consulta no deja el proceso abierto
+  await tick(300);
+  assert.ok(c.polls() > 2);
+  const title = c.box.firstChild;
+  reply = imp('running', 7);
+  await tick(80);
+  assert.match(c.box.textContent, /7 hasta ahora/);
+  assert.equal(c.box.firstChild, title, 'solo cambia el número: el lector de pantalla no repite');
+  reply = () => [502, { error: 'x' }];
+  await tick(80);
+  assert.match(c.box.textContent, /7 hasta ahora/);
+  reply = imp('done', 9, Date.now());
+  await tick(80);
+  const n = c.polls();
+  await tick(100);
+  assert.equal(c.polls(), n, 'terminado: no consulta más');
+  assert.match(c.box.textContent, /Llegaron 9/);
+});
+
+test('avance: para con la pestaña oculta y al salir de la bandeja', async (t) => {
+  const c = await importCard(imp('running', 3));
+  t.after(() => c.dom.window.close());
+  await tick(200); // que ya esté consultando antes de ocultar
+  let hidden = true;
+  Object.defineProperty(c.d, 'hidden', { get: () => hidden });
+  const toggle = () => c.d.dispatchEvent(new c.dom.window.Event('visibilitychange'));
+  toggle();
+  await tick(60);
+  let n = c.polls();
+  await tick(100);
+  assert.equal(c.polls(), n, 'oculta');
+  hidden = false;
+  toggle();
+  assert.equal(c.polls(), n + 1, 'al volver consulta enseguida');
+  c.dom.window.history.pushState({}, '', '/app/accounts/1/dashboard');
+  await tick(100);
+  n = c.polls();
+  await tick(100);
+  assert.equal(c.polls(), n, 'sin tarjeta no consulta');
+});

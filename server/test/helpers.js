@@ -179,6 +179,7 @@ async function mockAstraCalls(opts = {}) {
       if (req.method === 'DELETE' && !sub) op = 'deleteSession';
       else if (req.method === 'POST' && sub === 'chatwoot') op = 'setChatwoot';
       else if (req.method === 'GET' && sub === 'chatwoot') op = 'getChatwoot';
+      else if (req.method === 'GET' && sub === 'chatwoot/import-status') op = 'importStatus';
       else if (req.method === 'PUT' && sub === 'recording') op = 'setRecording';
       else if (req.method === 'GET' && sub === 'recording') op = 'getRecording';
       else if (req.method === 'GET' && sub === 'mcp-keys') op = 'listMcp';
@@ -223,6 +224,8 @@ async function mockAstraCalls(opts = {}) {
       const c = sess.chatwoot || {};
       return send(200, { chatwoot: { ...c, account_token: '', device_bot_token: '' }, device_bot: !!c.device_bot_token, delivery_failing: !!sess.deliveryFailing });
     }
+    // sin importStatus = CallFull sin la ruta
+    if (op === 'importStatus') return state.importStatus === undefined ? send(404) : send(200, state.importStatus);
     if (op === 'setRecording') { sess.recording = !!(body && body.enabled); return send(200, { enabled: sess.recording }); }
     if (op === 'getRecording') return send(200, { enabled: !!sess.recording });
     if (op === 'listMcp') return send(200, { keys: (sess.mcp || []).map(({ secret, ...k }) => k), max: 20, endpoint: 'https://calls.example.com/mcp' });
