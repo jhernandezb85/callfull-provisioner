@@ -1133,11 +1133,16 @@
     }
     var conv = st.conversationsLabeled, out = st.withoutPhone;
     // updated ausente (CallFull anterior): no se sabe si hubo algo nuevo
-    var convLine = st.updated === 0 && !failed ? 'No había etiquetas nuevas que añadir.'
+    var convLine = st.updated === 0 ? (failed ? '' : 'No había etiquetas nuevas que añadir.')
       : !conv ? '' : conv === 1 ? 'También se etiquetó 1 conversación.' : 'También se etiquetaron ' + conv + ' conversaciones.';
+    var icon = function () { return el('span', { class: failed ? 'astra-alert-i' : 'astra-on-t', 'aria-hidden': 'true', text: failed ? '⚠' : '✓' }); };
+    var allFailed = failed && !total; // sin «0 contactos»: el ⚠ pasa al aviso
     return [
-      el('div', { class: 'astra-imp-head' }, [el('span', { class: failed ? 'astra-alert-i' : 'astra-on-t', 'aria-hidden': 'true', text: failed ? '⚠' : '✓' }), el('span', { text: head + '.' })]),
-      failed ? el('div', { class: 'astra-alert', text: (failed === 1 ? '1 contacto no se pudo etiquetar.' : failed + ' contactos no se pudieron etiquetar.') + ' Vuelve a tocar el botón.' }) : null,
+      allFailed ? null : el('div', { class: 'astra-imp-head' }, [icon(), el('span', { text: head + '.' })]),
+      failed ? el('div', { class: 'astra-alert' }, [
+        allFailed ? icon() : null,
+        el('span', { text: (failed === 1 ? '1 contacto no se pudo etiquetar.' : failed + ' contactos no se pudieron etiquetar.') + ' Vuelve a tocar el botón.' })
+      ]) : null,
       convLine ? line(convLine) : null,
       out ? line(out === 1 ? '1 chat quedó fuera: WhatsApp no nos dio su número.' : out + ' chats quedaron fuera: WhatsApp no nos dio su número.') : null,
       line((st.finishedAt ? 'Última vez: ' + whenText(st.finishedAt) + '. ' : '') + 'Si etiquetas más chats en el celular, vuelve a tocar el botón.')

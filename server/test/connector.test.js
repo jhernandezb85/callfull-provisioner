@@ -1272,15 +1272,19 @@ test('etiquetas: nada nuevo y contactos que fallaron', async () => {
     { extra: { updated: 3 }, yes: [also, /Listo ✓/], no: [none], icon: '✓' },
     { extra: {}, yes: [also, /Listo ✓/], no: [none], icon: '✓' }, // CallFull anterior: sin updated
     { extra: { updated: null }, yes: [also], no: [none], icon: '✓' },
-    { extra: { updated: 0, failed: 20 }, yes: [also, /20 contactos no se pudieron etiquetar\. Vuelve a tocar el botón\./], no: [none, /Listo/], icon: '⚠' },
-    { extra: { updated: 5, failed: 1 }, yes: [/1 contacto no se pudo etiquetar\. Vuelve a tocar el botón\./], no: [/Listo/], icon: '⚠' },
+    { extra: { updated: 0, failed: 20 }, yes: [/20 contactos no se pudieron etiquetar\. Vuelve a tocar el botón\./], no: [also, none, /Listo/], icon: '⚠' },
+    { extra: { updated: 5, failed: 1 }, yes: [also, /1 contacto no se pudo etiquetar\. Vuelve a tocar el botón\./], no: [/Listo/], icon: '⚠' },
+    { extra: { failed: 20 }, yes: [also, /20 contactos no se pudieron/], no: [none, /Listo/], icon: '⚠' }, // CallFull anterior
+    // fallaron todos: solo el aviso, sin «0 contactos»
+    { extra: { existing: 0, conversationsLabeled: 0, updated: 0, failed: 7 }, yes: [/⚠7 contactos no se pudieron etiquetar\./], no: [/con sus etiquetas/, also, none, /Listo/], icon: '⚠' },
+    { extra: { existing: 0, conversationsLabeled: 0, failed: 1 }, yes: [/⚠1 contacto no se pudo etiquetar\./], no: [/con sus etiquetas/, /Listo/], icon: '⚠' },
   ];
   for (const k of cases) {
     const c = await labelsCard(done(k.extra));
     const label = JSON.stringify(k.extra);
     for (const re of k.yes) assert.match(c.section.textContent, re, label);
     for (const re of k.no) assert.doesNotMatch(c.section.textContent, re, label);
-    assert.equal(c.section.querySelector('.astra-imp-head>span').textContent, k.icon, label);
+    assert.equal(c.section.querySelector('.astra-imp-head>span, .astra-imp .astra-alert-i').textContent, k.icon, label);
     assert.equal(c.btn.disabled, false, label);
     c.dom.window.close();
   }
