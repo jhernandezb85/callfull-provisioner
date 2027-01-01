@@ -1489,7 +1489,7 @@
       el('label', { class: 'astra-ck' }, [online, 'Siempre en línea']),
       el('div', { class: 'astra-h astra-ind', text: ONLINE_HINT }),
       el('label', { class: 'astra-ck' }, [hist, 'Importar conversaciones anteriores de los últimos', days]),
-      el('div', { class: 'astra-h astra-ind', text: 'Solo aplica la próxima vez que se vincule el número (WhatsApp envía el historial al vincular).' }),
+      el('div', { class: 'astra-h astra-ind', text: 'Se usa al vincular el número por primera vez. Si lo reconectas, entran solo los mensajes que faltan desde la última conexión.' }),
       saved,
       labelsSection(card, accountId, inboxId, q, function () { return data.connected; }),
       el('h3', { text: 'Conectar tu IA (MCP)' }),

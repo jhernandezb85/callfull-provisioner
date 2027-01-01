@@ -1323,3 +1323,14 @@ test('etiquetas: para de consultar al salir de la bandeja', async (t) => {
   await tick(100);
   assert.equal(c.count('GET /inbox/labels-sync'), n);
 });
+
+test('ajustes de bandeja: la casilla de importar dice qué pasa al reconectar', async () => {
+  const dom = boot('https://crm.example.com/app/accounts/1/settings/inboxes/38/configuration', SETTINGS_PAGE(), COOKIE);
+  mockApi(dom, { 'GET /inbox/settings': () => [200, MANAGED], 'GET /inbox/mcp-keys': () => [200, { endpoint: 'x', max: 1, keys: [] }] });
+  const d = dom.window.document;
+  d.body.appendChild(d.createElement('i'));
+  await tick(400);
+  assert.match(d.querySelector('[data-astra-inbox="1/38"]').textContent,
+    /Se usa al vincular el número por primera vez\. Si lo reconectas, entran solo los mensajes que faltan desde la última conexión\./);
+  dom.window.close();
+});
