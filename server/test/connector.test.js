@@ -211,7 +211,7 @@ test('ajustes de bandeja: muestra la tarjeta, guarda opciones y gestiona llaves 
   await tick(80);
   const put = calls.find((c) => c.key === 'PUT /inbox/settings');
   assert.deepEqual(put.body, { mirrorApi: true, accountId: 1, inboxId: 38 });
-  assert.match(card.textContent, /Los mensajes de tus grupos de WhatsApp aparecen en el CRM: una conversación por grupo, con el nombre de quien escribe\./);
+  assert.match(card.textContent, /Los mensajes de tus grupos de WhatsApp aparecen en el CRM: una conversación por grupo, con el nombre de quien escribe\. Siempre entran abiertas y Captain no contesta en ellas\./);
   const groupsBox = boxFor(/Sincronizar grupos/);
   assert.equal(groupsBox.checked, false);
   groupsBox.checked = true; groupsBox.dispatchEvent(new dom.window.Event('change'));
